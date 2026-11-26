@@ -1,15 +1,8 @@
-Hello World Service
+Nemo Service
 ================================================================================
 
-- [Hello World Service](#hello-world-service)
+- [Nemo Service](#nemo-service)
   - [New Here? Start Here](#new-here-start-here)
-  - [Using This Template](#using-this-template)
-    - [1. Rename the service](#1-rename-the-service)
-    - [2. Wire up the stateless pipeline](#2-wire-up-the-stateless-pipeline)
-    - [3. Decide on stateful infrastructure](#3-decide-on-stateful-infrastructure)
-    - [4. Replace the Lambda logic](#4-replace-the-lambda-logic)
-    - [5. Update tests](#5-update-tests)
-    - [6. Update this README](#6-update-this-readme)
   - [Service Description](#service-description)
     - [Name \& responsibility](#name--responsibility)
     - [Description](#description)
@@ -23,7 +16,6 @@ Hello World Service
       - [Versioning strategy](#versioning-strategy)
       - [Release management](#release-management)
   - [Infrastructure \& Deployment](#infrastructure--deployment)
-    - [Stateful](#stateful)
     - [Stateless](#stateless)
     - [CDK Commands](#cdk-commands)
     - [Stacks](#stacks)
@@ -55,70 +47,18 @@ That guide explains:
 - which files to read first
 
 
-Using This Template
---------------------------------------------------------------------------------
-
-This repository is a working example. To build a real service from it, go through the checklist below.
-
-### 1. Rename the service
-
-| What | Where |
-| ---- | ----- |
-| Module directory name | Rename `app/hello_world/` to your service name |
-| Event source constant | `infrastructure/stage/constants.ts` → `OUTGOING_EVENT_SOURCE` |
-| Incoming event filter | `infrastructure/stage/constants.ts` → `INCOMING_WORKFLOW_NAME` |
-| Incoming event detail type | `infrastructure/stage/constants.ts` → `INCOMING_DETAIL_TYPE` |
-| CDK stack name | `bin/deploy.ts` → `'OrcaBusStatelessHelloWorldStack'` |
-
-### 2. Wire up the stateless pipeline
-
-In `infrastructure/toolchain/stateless-stack.ts`, update:
-
-- `githubRepo` — your new GitHub repository name
-- `stackName` — your CloudFormation stack name
-- `pipelineName` — your CodePipeline name (convention: `OrcaBus-Stateless{ServiceName}`)
-
-### 3. Decide on stateful infrastructure
-
-If your service needs databases, buckets, or queues: fill in the TODOs in `infrastructure/toolchain/stateful-stack.ts` and `bin/deploy.ts`.
-
-If not: delete `infrastructure/toolchain/stateful-stack.ts` and remove the `stateful` branch from `bin/deploy.ts`.
-
-### 4. Replace the Lambda logic
-
-- `app/hello_world/lambdas/handler.py` — replace the hello-world business logic
-- `app/hello_world/models.py` — replace the Pydantic models with your event shapes
-
-### 5. Update tests
-
-- `app/tests/conftest.py` — update the sample event fixture
-- `app/tests/test_handler.py` — rewrite tests for your handler
-- `test/stage.test.ts` — update CDK assertions to match your stack resources
-
-### 6. Update this README
-
-- Service name, description
-- Consumed and published events tables
-- Stateless resources list under [Stateless](#stateless)
-- Remove the [Using This Template](#using-this-template) section
-
-
 Service Description
 --------------------------------------------------------------------------------
 
 ### Name & responsibility
 
-**Hello World** — a minimal Lambda service template for the OrcaBus platform.
+**Nemo** — a service that automatically runs nemo on workflow completion.
 
 ### Description
 
-This service demonstrates the canonical pattern for an event-driven Lambda microservice on OrcaBus:
+This service automatically runs nemo on workflow completion.
 
-1. An EventBridge rule filters `WorkflowRunStateChange` events from `orcabus.workflowmanager` for the `hello-world` workflow.
-2. The matching events trigger a Python Lambda function.
-3. The Lambda parses the incoming event using Pydantic models, extracts key fields, and emits a `HelloWorldEvent` back onto the `OrcaBusMain` event bus.
-
-Use this repository as a starting point when building a new auxiliary service that reacts to OrcaBus events.
+<!-- TODO: describe the events consumed and emitted once the Hello World example is replaced. -->
 
 ### API Endpoints
 
@@ -163,11 +103,7 @@ The service employs a fully automated CI/CD pipeline that automatically builds a
 Infrastructure & Deployment
 --------------------------------------------------------------------------------
 
-Infrastructure is managed via CDK. This template provides two types of CDK entry points: `cdk-stateless` and `cdk-stateful`.
-
-### Stateful
-
-This service has no stateful resources. The `StatefulStack` is kept as a placeholder — if a future version of this service requires databases, buckets, or queues, fill in the TODOs in `infrastructure/toolchain/stateful-stack.ts`.
+Infrastructure is managed via CDK. This service has a single CDK entry point: `cdk-stateless`.
 
 ### Stateless
 
@@ -179,7 +115,6 @@ This service has no stateful resources. The `StatefulStack` is kept as a placeho
 You can access CDK commands using the `pnpm` wrapper script.
 
 - **`cdk-stateless`**: Used to deploy stacks containing stateless resources (e.g., AWS Lambda), which can be easily redeployed without side effects.
-- **`cdk-stateful`**: Used to deploy stacks containing stateful resources (e.g., AWS DynamoDB, AWS RDS), where redeployment may not be ideal due to potential side effects.
 
 The type of stack to deploy is determined by the context set in the `./bin/deploy.ts` file.
 
@@ -194,10 +129,10 @@ pnpm cdk-stateless deploy -e <stackname>
 Examples:
 ```sh
 # Deploy the toolchain pipeline stack (sets up CodePipeline in the bastion account)
-pnpm cdk-stateless deploy -e OrcaBusStatelessHelloWorldStack
+pnpm cdk-stateless deploy -e OrcaBusStatelessNemoStack
 
 # Manually deploy the HelloWorld stack to the beta (dev) environment
-pnpm cdk-stateless deploy OrcaBusStatelessHelloWorldStack/DeploymentPipeline/OrcaBusBeta/HelloWorldStack -e
+pnpm cdk-stateless deploy OrcaBusStatelessNemoStack/DeploymentPipeline/OrcaBusBeta/NemoStack -e
 ```
 
 ### Stacks
@@ -213,10 +148,10 @@ pnpm cdk-stateless ls
 Example output:
 
 ```sh
-OrcaBusStatelessHelloWorldStack
-OrcaBusStatelessHelloWorldStack/DeploymentPipeline/OrcaBusBeta/HelloWorldStack  (OrcaBusBeta-HelloWorldStack)
-OrcaBusStatelessHelloWorldStack/DeploymentPipeline/OrcaBusGamma/HelloWorldStack (OrcaBusGamma-HelloWorldStack)
-OrcaBusStatelessHelloWorldStack/DeploymentPipeline/OrcaBusProd/HelloWorldStack  (OrcaBusProd-HelloWorldStack)
+OrcaBusStatelessNemoStack
+OrcaBusStatelessNemoStack/DeploymentPipeline/OrcaBusBeta/NemoStack  (OrcaBusBeta-NemoStack)
+OrcaBusStatelessNemoStack/DeploymentPipeline/OrcaBusGamma/NemoStack (OrcaBusGamma-NemoStack)
+OrcaBusStatelessNemoStack/DeploymentPipeline/OrcaBusProd/NemoStack  (OrcaBusProd-NemoStack)
 ```
 
 
@@ -243,10 +178,10 @@ The project is organized into the following key directories:
 
 - **`./app`**: Contains the main application logic. You can open the code editor directly in this folder, and the application should run independently.
 
-- **`./bin/deploy.ts`**: Serves as the entry point of the application. It initializes two root stacks: `stateless` and `stateful`. You can remove one of these if your service does not require it.
+- **`./bin/deploy.ts`**: Serves as the entry point of the application. It initializes the `stateless` root stack. This service has no stateful resources.
 
 - **`./infrastructure`**: Contains the infrastructure code for the project:
-  - **`./infrastructure/toolchain`**: Includes stacks for the stateless and stateful resources deployed in the toolchain account. These stacks primarily set up the CodePipeline for cross-environment deployments.
+  - **`./infrastructure/toolchain`**: Includes the stateless stack deployed in the toolchain account. These stacks primarily set up the CodePipeline for cross-environment deployments.
   - **`./infrastructure/stage`**: Defines the stage stacks for different environments:
     - **`./infrastructure/stage/config.ts`**: Contains environment-specific configuration files (e.g., `beta`, `gamma`, `prod`).
     - **`./infrastructure/stage/deployment-stack.ts`**: The CDK stack entry point for provisioning resources required by the application in `./app`.
@@ -280,7 +215,7 @@ make install
 
 #### First Steps
 
-Before using this template, search for all instances of `TODO:` comments in the codebase and update them as appropriate for your service. This includes replacing placeholder values (such as stack names, GitHub repo, and pipeline names).
+Search for all instances of `TODO:` comments in the codebase and update them as appropriate for your service. This includes replacing placeholder values (such as stack names, GitHub repo, and pipeline names).
 
 ### Conventions
 

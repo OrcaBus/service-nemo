@@ -16,7 +16,7 @@ import {
 // Local-only directories under app/ that must not be copied into the bundling container
 const BUNDLING_EXCLUDES = ['.venv', '.pytest_cache', '.ruff_cache', '__pycache__', '.coverage'];
 
-export interface HelloWorldStackProps extends StackProps {
+export interface NemoStackProps extends StackProps {
   mainBusName: string;
   stage: string;
 }
@@ -26,13 +26,13 @@ export interface HelloWorldStackProps extends StackProps {
  * TODO: the resources inside are the Hello World example app (Lambda, layer, EventBridge rule,
  * permissions, event names). This is app logic: replace it with what your service needs.
  */
-export class HelloWorldStack extends Stack {
+export class NemoStack extends Stack {
   private readonly lambdaRuntimePythonVersion: aws_lambda.Runtime = aws_lambda.Runtime.PYTHON_3_12;
   private readonly mainBus: IEventBus;
   private readonly lambdaRole: Role;
   private readonly baseLayer: PythonLayerVersion;
 
-  constructor(scope: Construct, id: string, props: HelloWorldStackProps) {
+  constructor(scope: Construct, id: string, props: NemoStackProps) {
     super(scope, id, props);
 
     this.mainBus = EventBus.fromEventBusName(this, 'OrcaBusMain', props.mainBusName);
@@ -75,7 +75,7 @@ export class HelloWorldStack extends Stack {
       entry: path.join(APP_ROOT),
       runtime: this.lambdaRuntimePythonVersion,
       architecture: Architecture.ARM_64,
-      index: 'hello_world/lambdas/handler.py',
+      index: 'nemo/lambdas/handler.py',
       handler: 'lambda_handler',
       timeout: Duration.seconds(28),
       memorySize: 512,

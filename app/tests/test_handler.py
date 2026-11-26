@@ -26,10 +26,10 @@ class TestHandler:
             "FailedEntryCount": 0,
             "Entries": [{"EventId": "mock-event-id-123"}],
         }
-        with patch("hello_world.lambdas.handler.events_client") as mock_client:
+        with patch("nemo.lambdas.handler.events_client") as mock_client:
             mock_client.put_events.return_value = mock_response
 
-            from hello_world.lambdas.handler import lambda_handler
+            from nemo.lambdas.handler import lambda_handler
 
             result = lambda_handler(sample_wrsc_event, None)
 
@@ -43,10 +43,10 @@ class TestHandler:
             "FailedEntryCount": 0,
             "Entries": [{"EventId": "mock-event-id-456"}],
         }
-        with patch("hello_world.lambdas.handler.events_client") as mock_client:
+        with patch("nemo.lambdas.handler.events_client") as mock_client:
             mock_client.put_events.return_value = mock_response
 
-            from hello_world.lambdas.handler import lambda_handler
+            from nemo.lambdas.handler import lambda_handler
 
             lambda_handler(sample_wrsc_event, None)
 
@@ -61,10 +61,10 @@ class TestHandler:
             "FailedEntryCount": 0,
             "Entries": [{"EventId": "mock-event-id-789"}],
         }
-        with patch("hello_world.lambdas.handler.events_client") as mock_client:
+        with patch("nemo.lambdas.handler.events_client") as mock_client:
             mock_client.put_events.return_value = mock_response
 
-            from hello_world.lambdas.handler import lambda_handler
+            from nemo.lambdas.handler import lambda_handler
 
             lambda_handler(sample_wrsc_event, None)
 
@@ -83,10 +83,10 @@ class TestHandler:
                 {"ErrorCode": "ThrottlingException", "ErrorMessage": "Rate exceeded"}
             ],
         }
-        with patch("hello_world.lambdas.handler.events_client") as mock_client:
+        with patch("nemo.lambdas.handler.events_client") as mock_client:
             mock_client.put_events.return_value = mock_response
 
-            from hello_world.lambdas.handler import lambda_handler
+            from nemo.lambdas.handler import lambda_handler
 
             with pytest.raises(RuntimeError, match="EventBridge put_events failed"):
                 lambda_handler(sample_wrsc_event, None)
@@ -97,14 +97,14 @@ class TestModels:
 
     def test_incoming_event_parses_hyphenated_detail_type(self, sample_wrsc_event):
         """IncomingEvent parses the hyphenated 'detail-type' key correctly."""
-        from hello_world.models import IncomingEvent
+        from nemo.models import IncomingEvent
 
         event = IncomingEvent.model_validate(sample_wrsc_event)
         assert event.detail_type == "WorkflowRunStateChange"
 
     def test_incoming_event_parses_nested_workflow(self, sample_wrsc_event):
         """WorkflowRunStateChange detail is fully parsed including nested Workflow."""
-        from hello_world.models import IncomingEvent
+        from nemo.models import IncomingEvent
 
         event = IncomingEvent.model_validate(sample_wrsc_event)
         assert event.detail.workflow.name == "hello-world"
@@ -113,10 +113,10 @@ class TestModels:
             event.detail.portalRunId == "20260312abcd1234"  # pragma: allowlist secret
         )
 
-    def test_hello_world_event_detail_serializes_to_json(self):
+    def test_nemo_event_detail_serializes_to_json(self):
         """HelloWorldEventDetail serializes to valid JSON with expected fields."""
 
-        from hello_world.models import HelloWorldEventDetail
+        from nemo.models import HelloWorldEventDetail
 
         detail = HelloWorldEventDetail(
             portalRunId="20260312abcd1234",  # pragma: allowlist secret

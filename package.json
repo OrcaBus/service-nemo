@@ -1,5 +1,5 @@
 {
-  "name": "template-service-base",
+  "name": "service-nemo",
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
@@ -7,7 +7,6 @@
     "test": "tsc && pnpm cdk-stateless synth --quiet",
     "cdk": "cdk",
     "cdk-stateless": "cdk -c deployMode=stateless",
-    "cdk-stateful": "cdk -c deployMode=stateful",
     "prepare": "pre-commit install",
     "prettier": "prettier --check .",
     "prettier-fix": "prettier --write .",

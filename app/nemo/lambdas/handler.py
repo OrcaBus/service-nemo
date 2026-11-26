@@ -13,7 +13,7 @@ from typing import Any
 
 import boto3
 
-from hello_world.models import HelloWorldEventDetail, IncomingEvent
+from nemo.models import HelloWorldEventDetail, IncomingEvent
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)

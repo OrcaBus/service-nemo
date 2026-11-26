@@ -5,7 +5,7 @@ Incoming: WorkflowRunStateChange from orcabus.workflowmanager
 Outgoing: HelloWorldEvent emitted by this service
 
 Models can be auto-generated from JSON schema using datamodel-codegen:
-  datamodel-codegen --input event-schema.json --input-file-type jsonschema --output hello_world/models.py
+  datamodel-codegen --input event-schema.json --input-file-type jsonschema --output nemo/models.py
 """
 
 from __future__ import annotations

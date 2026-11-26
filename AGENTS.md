@@ -3,11 +3,15 @@
 Guidance for AI coding agents working in this repository. Detail lives in `.ai/`.
 Read `.ai/context/repo-overview.md` before changing anything.
 
-## Template status
+## Service
 
-This repository is still the unmodified OrcaBus "Hello World" service template.
-If the user wants to start a new service, use the `use-template` skill
-(`.ai/skills/use-template/SKILL.md`) before making other changes.
+**nemo**: A service that automatically runs nemo on workflow completion.
+
+- Consumes: see `INCOMING_*` in `infrastructure/stage/constants.ts`
+- Emits: see `EVENT_SOURCE` and `EVENT_DETAIL_TYPE` in `app/nemo/lambdas/handler.py`
+
+When the events this service consumes or emits change, update the two lines above with
+the real event names.
 
 ## What this is
 

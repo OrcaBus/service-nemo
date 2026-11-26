@@ -135,7 +135,7 @@ You give AWS a function, and AWS runs it only when needed.
 
 In this repository, the Lambda function lives in:
 
-- `app/hello_world/lambdas/handler.py`
+- `app/nemo/lambdas/handler.py`
 
 **Configuration** (defined in `infrastructure/stage/deployment-stack.ts`):
 
@@ -162,7 +162,7 @@ This line is the key validation step:
 incoming = IncomingEvent.model_validate(event)
 ```
 
-That converts the raw dictionary into a typed Pydantic object (defined in `app/hello_world/models.py`).
+That converts the raw dictionary into a typed Pydantic object (defined in `app/nemo/models.py`).
 
 If the payload shape is wrong, the function fails early instead of silently continuing with bad data.
 
@@ -218,7 +218,7 @@ Here, it makes sure the incoming event has the shape the Lambda expects.
 
 The models live in:
 
-- `app/hello_world/models.py`
+- `app/nemo/models.py`
 
 This helps catch bad or unexpected event payloads early.
 
@@ -287,7 +287,7 @@ This repo currently contains these important stack concepts:
 
 - `StatelessStack`
   Creates the deployment pipeline in the toolchain account.
-- `HelloWorldStack`
+- `NemoStack`
   Creates the actual application resources such as the Lambda, IAM role, layer, and EventBridge rule.
 - `StatefulStack`
   Still a placeholder template and not fully configured yet.
@@ -307,9 +307,9 @@ This repo currently contains these important stack concepts:
 
 ### Application code
 
-- `app/hello_world/lambdas/handler.py`
+- `app/nemo/lambdas/handler.py`
   Lambda entrypoint.
-- `app/hello_world/models.py`
+- `app/nemo/models.py`
   Pydantic models for incoming and outgoing event data.
 - `app/requirements.txt`
   Python runtime dependencies packaged for Lambda.
@@ -340,7 +340,7 @@ This repo currently contains these important stack concepts:
 
 ## 6. The Actual AWS Resources Created
 
-The main application stack is `HelloWorldStack`.
+The main application stack is `NemoStack`.
 
 That stack creates:
 
@@ -371,7 +371,7 @@ The function is named `HelloWorldFunction` in CDK.
 
 It runs the Python handler:
 
-- file: `hello_world/lambdas/handler.py`
+- file: `nemo/lambdas/handler.py`
 - function: `lambda_handler`
 
 It also receives this environment variable:
@@ -408,7 +408,7 @@ This is defined in:
 
 ### Layer 2: The application stack
 
-The `HelloWorldStack` creates the actual runtime resources:
+The `NemoStack` creates the actual runtime resources:
 
 - Lambda
 - IAM role
@@ -428,7 +428,7 @@ The important modes are:
 - `stateless`
   Creates the pipeline stack.
 - `direct`
-  Deploys `HelloWorldStack` directly into the current AWS account and region.
+  Deploys `NemoStack` directly into the current AWS account and region.
 - `stateful`
   Placeholder mode for future stateful infrastructure. It is not ready in this template.
 
@@ -601,8 +601,8 @@ If someone is completely new to the project, this is the best reading order:
 2. `docs/beginner-guide.md`
 3. `bin/deploy.ts`
 4. `infrastructure/stage/deployment-stack.ts`
-5. `app/hello_world/lambdas/handler.py`
-6. `app/hello_world/models.py`
+5. `app/nemo/lambdas/handler.py`
+6. `app/nemo/models.py`
 7. `infrastructure/toolchain/stateless-stack.ts`
 
 That order helps because it goes from overview to infrastructure to runtime logic to deployment automation.
