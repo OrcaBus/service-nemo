@@ -1,63 +1,84 @@
 """
-Pydantic models for incoming and outgoing OrcaBus events.
+Pydantic models for the nemo service events.
 
 Incoming: WorkflowRunStateChange from orcabus.workflowmanager
-Outgoing: HelloWorldEvent emitted by this service
-
-Models can be auto-generated from JSON schema using datamodel-codegen:
-  datamodel-codegen --input event-schema.json --input-file-type jsonschema --output nemo/models.py
+Outgoing: NemoRunStateChange emitted by this service, see
+specs/001-nemo-workflow-runner/contracts/NemoRunStateChange.schema.json
 """
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+ERROR_MAX_LENGTH = 1000
+ULID_PATTERN = r"^[0-9A-HJKMNP-TV-Z]{26}$"
+
+Tool = Literal["tidydragen", "tidywigits"]
+
+SUCCEEDED = "SUCCEEDED"
+FAILED = "FAILED"
+
 
 # ---- Incoming event models ----
-# TODO: replace with the shape of the event your service consumes.
 
 
 class Workflow(BaseModel):
-    orcabusId: str
-    name: str
-    version: str
+    """Only the name is used. Other fields in the event are ignored."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    name: str = Field(min_length=1)
 
 
 class WorkflowRunStateChange(BaseModel):
-    id: str
-    version: str
-    timestamp: datetime
-    orcabusId: str
+    """
+    The detail of a workflow run event. Only portalRunId and workflow.name are used.
+
+    The EventBridge rule passes only `$.detail` to the Lambda, so an automatic run and a manual
+    invoke share this one shape. Everything else is ignored. The rule filters on status, so
+    status is not checked here.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
     portalRunId: str
-    workflowRunName: str
     workflow: Workflow
-    status: str
-    payload: dict[str, Any] | None = None
 
-
-class IncomingEvent(BaseModel):
-    """EventBridge event envelope as delivered to Lambda."""
-
-    id: str | None = None
-    source: str
-    time: datetime | None = None
-    account: str | None = None
-    region: str | None = None
-    detail_type: str = Field(..., alias="detail-type")
-    detail: WorkflowRunStateChange
-
-    model_config = {"populate_by_name": True}
+    @field_validator("portalRunId")
+    @classmethod
+    def portal_run_id_is_path_safe(cls, value: str) -> str:
+        """The portal run ID is used in S3 paths, so it must not escape its folder."""
+        if not value or "/" in value or ".." in value:
+            raise ValueError("portalRunId must be non-empty and contain no '/' or '..'")
+        return value
 
 
 # ---- Outgoing event models ----
-# TODO: replace with the shape of the event your service emits.
 
 
-class HelloWorldEventDetail(BaseModel):
-    portalRunId: str
+class NemoRunStateChange(BaseModel):
+    """Emitted once when a nemo run ends (success or failure)."""
+
+    version: Literal["1"] = "1"
+    portalRunId: str = Field(min_length=1)
+    tool: Tool
+    outputId: str = Field(pattern=ULID_PATTERN)
+    nemoVersion: str = Field(min_length=1)
     workflowName: str
-    status: str
-    message: str
-    processedAt: datetime
+    status: Literal["SUCCEEDED", "FAILED"]
+    outputUri: str | None = Field(default=None, pattern=r"^s3://")
+    error: str | None = Field(default=None, max_length=ERROR_MAX_LENGTH)
+    startedAt: datetime
+    completedAt: datetime
+
+    @model_validator(mode="after")
+    def outcome_fields_match_status(self) -> NemoRunStateChange:
+        if self.status == SUCCEEDED:
+            if self.outputUri is None or self.error is not None:
+                raise ValueError("SUCCEEDED requires outputUri and no error")
+        elif self.error is None or self.outputUri is not None:
+            raise ValueError("FAILED requires error and no outputUri")
+        return self

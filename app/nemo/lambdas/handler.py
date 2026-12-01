@@ -1,102 +1,125 @@
 """
-Hello World Lambda handler.
+Nemo Lambda handler.
 
-Receives WorkflowRunStateChange events from the OrcaBus EventBridge bus,
-validates them via Pydantic, and emits a HelloWorldEvent back to the bus.
+Receives WorkflowRunStateChange events for succeeded workflow runs, runs nemo on the
+run's outputs, and emits one NemoRunStateChange event when the run ends. Failures the
+handler can catch emit a FAILED event and are then re-raised. There is no retry and no
+duplicate detection: every matching event is a new run with its own output folder.
 """
 
 import json
 import logging
-import os
 from datetime import UTC, datetime
 from typing import Any
 
-import boto3
+from pydantic import ValidationError
 
-from nemo.models import HelloWorldEventDetail, IncomingEvent
+from nemo import events, runner
+from nemo.config import load_config
+from nemo.models import FAILED, SUCCEEDED, NemoRunStateChange, WorkflowRunStateChange
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-# Initialise the boto3 client outside the handler for connection reuse across invocations
-events_client = boto3.client("events")
+# Used when no Lambda context is given (unit tests)
+_DEFAULT_REMAINING_MS = 15 * 60 * 1000
 
-EVENT_BUS_NAME = os.environ.get("EVENT_BUS_NAME", "OrcaBusMain")
-EVENT_SOURCE = "orcabus.helloworld"
-EVENT_DETAIL_TYPE = "HelloWorldEvent"
+
+def _log(message: str, **fields: Any) -> None:
+    logger.info(json.dumps({"message": message, **fields}, default=str))
+
+
+def _remaining_ms(context: Any):
+    if context is None:
+        return lambda: _DEFAULT_REMAINING_MS
+    return context.get_remaining_time_in_millis
 
 
 def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     """
-    Lambda entrypoint. Parses the incoming OrcaBus event and emits a HelloWorldEvent.
-
-    Args:
-        event: EventBridge event delivered by the event rule
-        context: Lambda execution context
+    Lambda entrypoint.
 
     Returns:
-        Dict with statusCode and eventId of the emitted event
-    """
-    logger.info(f"Received event: {json.dumps(event, default=str)}")
-
-    # Parse and validate the incoming event using Pydantic
-    incoming = IncomingEvent.model_validate(event)
-    wrsc = incoming.detail
-
-    logger.info(
-        f"Processing WorkflowRunStateChange: portalRunId={wrsc.portalRunId}, "
-        f"workflow={wrsc.workflow.name}, status={wrsc.status}"
-    )
-
-    # TODO: replace this example with the business logic of your service.
-    # Build outgoing event detail
-    outgoing_detail = HelloWorldEventDetail(
-        portalRunId=wrsc.portalRunId,
-        workflowName=wrsc.workflow.name,
-        status=wrsc.status,
-        message=(
-            f"Hello World! Processed workflow run '{wrsc.workflowRunName}' "
-            f"with status '{wrsc.status}'."
-        ),
-        processedAt=datetime.now(tz=UTC),
-    )
-
-    event_id = emit_event(outgoing_detail)
-    logger.info(f"Emitted HelloWorldEvent with id: {event_id}")
-
-    return {"statusCode": 200, "eventId": event_id}
-
-
-def emit_event(detail: HelloWorldEventDetail) -> str:
-    """
-    Put a HelloWorldEvent onto the OrcaBus event bus.
-
-    Args:
-        detail: The event payload
-
-    Returns:
-        EventId from the EventBridge response
+        A dict with `status`: "skipped", "rejected" or "SUCCEEDED".
 
     Raises:
-        RuntimeError: When EventBridge rejects the event
+        Exception: the original failure, after a FAILED event has been emitted.
     """
-    response = events_client.put_events(
-        Entries=[
-            {
-                "Source": EVENT_SOURCE,
-                "DetailType": EVENT_DETAIL_TYPE,
-                "Detail": detail.model_dump_json(),
-                "EventBusName": EVENT_BUS_NAME,
-            }
-        ]
+    try:
+        wrsc = WorkflowRunStateChange.model_validate(event)
+    except ValidationError as exc:
+        logger.error(
+            json.dumps(
+                {"message": "rejected invalid event", "errors": exc.error_count()}
+            )
+        )
+        return {"status": "rejected"}
+
+    # The EventBridge rule filters on status=SUCCEEDED. The handler does not re-check it,
+    # so a manual invoke needs only portalRunId and workflow.name, same as the rule input.
+
+    config = load_config()
+    if wrsc.workflow.name not in config.workflows:
+        _log(
+            "skipped: workflow is not handled by this tool",
+            portal_run_id=wrsc.portalRunId,
+            workflow=wrsc.workflow.name,
+        )
+        return {"status": "skipped"}
+
+    output_id = runner.new_output_id()
+    started_at = datetime.now(tz=UTC)
+    log_fields = {
+        "portal_run_id": wrsc.portalRunId,
+        "output_id": output_id,
+        "tool": config.tool,
+        "nemo_version": config.nemoVersion,
+    }
+    _log("nemo run started", **log_fields)
+
+    try:
+        result = runner.run_nemo(
+            portal_run_id=wrsc.portalRunId,
+            output_id=output_id,
+            workflow_name=wrsc.workflow.name,
+            config=config,
+            remaining_ms=_remaining_ms(context),
+        )
+    except Exception as exc:
+        _log("nemo run failed", status=FAILED, **log_fields)
+        summary = (
+            str(exc) if isinstance(exc, runner.RunnerError) else type(exc).__name__
+        )
+        try:
+            events.emit_run_event(
+                NemoRunStateChange(
+                    portalRunId=wrsc.portalRunId,
+                    tool=config.tool,
+                    outputId=output_id,
+                    nemoVersion=config.nemoVersion,
+                    workflowName=wrsc.workflow.name,
+                    status=FAILED,
+                    error=events.truncate_error(summary),
+                    startedAt=started_at,
+                    completedAt=datetime.now(tz=UTC),
+                )
+            )
+        except Exception:
+            logger.exception("failed to emit FAILED event")
+        raise
+
+    event_id = events.emit_run_event(
+        NemoRunStateChange(
+            portalRunId=wrsc.portalRunId,
+            tool=config.tool,
+            outputId=output_id,
+            nemoVersion=config.nemoVersion,
+            workflowName=wrsc.workflow.name,
+            status=SUCCEEDED,
+            outputUri=result.output_uri,
+            startedAt=result.started_at,
+            completedAt=result.completed_at,
+        )
     )
-
-    if response["FailedEntryCount"] > 0:
-        errors = [
-            e.get("ErrorMessage", "unknown")
-            for e in response["Entries"]
-            if "ErrorCode" in e
-        ]
-        raise RuntimeError(f"EventBridge put_events failed: {errors}")
-
-    return response["Entries"][0]["EventId"]
+    _log("nemo run succeeded", status=SUCCEEDED, event_id=event_id, **log_fields)
+    return {"status": SUCCEEDED, "outputId": output_id, "eventId": event_id}

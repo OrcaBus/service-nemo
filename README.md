@@ -52,13 +52,18 @@ Service Description
 
 ### Name & responsibility
 
-**Nemo** — a service that automatically runs nemo on workflow completion.
+**Nemo** — a service that automatically runs the nemo-based tidy tools (tidydragen, tidywigits) on workflow completion.
 
 ### Description
 
-This service automatically runs nemo on workflow completion.
+This service tidies the outputs of a succeeded workflow run with a [nemo](https://github.com/tidywf/nemo)-based tool.
+The workflow name decides the tool: [tidydragen](https://github.com/tidywf/tidydragen) for `bclconvert-interop-qc`, `dragen-tso500-ctdna`, `dragen-wgts-dna` and `dragen-wgts-rna`, and [tidywigits](https://github.com/tidywf/tidywigits) for `oncoanalyser-wgts-dna-rna`, `oncoanalyser-wgts-dna`, `oncoanalyser-wgts-rna` and `sash`.
+Each tool has its own container-image Lambda, built on the published tool image at a configured version. The Lambda syncs the run's
+files from S3 (`<tool>.R s3sync`), tidies them to parquet (`<tool>.R tidy`), and writes them to a new
+output folder in S3. It then emits one `NemoRunStateChange` event linking the portal run ID to the
+output ID. See [`docs/operations.md`](docs/operations.md) for operating notes.
 
-<!-- TODO: describe the events consumed and emitted once the Hello World example is replaced. -->
+Tidied output is not a clinical result. It needs review and sign-off by a qualified scientist before any clinical use.
 
 ### API Endpoints
 
@@ -68,13 +73,13 @@ This service does not expose any API endpoints. It is purely event-driven.
 
 | Name / DetailType            | Source                    | Schema Link | Description                                                                                   |
 |------------------------------|---------------------------|-------------|-----------------------------------------------------------------------------------------------|
-| `WorkflowRunStateChange`     | `orcabus.workflowmanager` |             | Fired on every state transition of a workflow run. Filtered to `workflow.name = hello-world`. |
+| `WorkflowRunStateChange`     | `orcabus.workflowmanager` |             | Fired on every state transition of a workflow run. Filtered to `status = SUCCEEDED` and the workflow names in the stage config. |
 
 ### Published Events
 
 | Name / DetailType   | Source                | Schema Link | Description                                         |
 |---------------------|-----------------------|-------------|-----------------------------------------------------|
-| `HelloWorldEvent`   | `orcabus.helloworld`  |             | Emitted after successfully processing a WRSC event. |
+| `NemoRunStateChange` | `orcabus.nemo`       | [`NemoRunStateChange.schema.json`](specs/001-nemo-workflow-runner/contracts/NemoRunStateChange.schema.json) | Emitted once when a nemo run ends, `status` `SUCCEEDED` or `FAILED`. The `FAILED` event is the operator alert. |
 
 ### (Internal) Data states & persistence model
 
@@ -82,8 +87,11 @@ This service is stateless. No data is persisted.
 
 ### Major Business Rules
 
-- The Lambda only processes events for the `hello-world` workflow (enforced at the EventBridge rule level).
-- A failed `put_events` call (non-zero `FailedEntryCount`) raises a `RuntimeError`, causing the Lambda to fail and triggering the standard retry/DLQ behaviour.
+- Only `SUCCEEDED` workflow runs of configured workflows start a run (EventBridge rule filter). A workflow with no mapping starts no run and is logged.
+- Every matching event is a new run, including duplicates and re-deliveries. Each run writes a new output folder `<outputPrefix>/output_date=<YYYY-MM-DD>/output_id=<outputId>/` (for example `v1/output_date=2026-02-09/output_id=<ULID>/`); earlier output is kept. Input is read from `<inputPrefix>/<workflow name>/<portalRunId>/`.
+- A failed run is not retried. It emits a `FAILED` event and the Lambda invocation fails. Re-run by re-delivering the event.
+- Multiple events can exist for one portal run ID. Consumers use the latest `completedAt`.
+- A crash the handler cannot catch (for example out of memory) emits no event. It is visible in Lambda logs and metrics only.
 
 ### Permissions & Access Control
 
@@ -107,8 +115,9 @@ Infrastructure is managed via CDK. This service has a single CDK entry point: `c
 
 ### Stateless
 
-- **`HelloWorldFunction`** — Python 3.12 ARM64 Lambda, bundled via `PythonLayerVersion` from `app/requirements.txt`.
-- **`WorkflowRunStateChangeRule`** — EventBridge rule on `OrcaBusMain` that matches `WorkflowRunStateChange` events where `detail.workflow.name = hello-world`.
+- **`tidydragenFunction`, `tidywigitsFunction`** — one ARM64 container-image Lambda per tool, built from `app/Dockerfile` on `ghcr.io/tidywf/<tool>:<version>`, 15 minute timeout, no async retries.
+- **`tidydragenRule`, `tidywigitsRule`** — EventBridge rule per tool on `OrcaBusMain` that matches `WorkflowRunStateChange` events with `detail.status = SUCCEEDED` and `detail.workflow.name` in that tool's workflows.
+- **Lambda roles** — `events:PutEvents` on the bus, read on the input S3 folders of that tool's workflows only, write on the output S3 prefix (no delete).
 
 ### CDK Commands
 
@@ -188,7 +197,7 @@ The project is organized into the following key directories:
 
 - **`.github/workflows/pr-tests.yml`**: Configures GitHub Actions to run tests for `make check` (linting and code style), tests defined in `./test`, and `make test` for the `./app` directory. Modify this file as needed to ensure the tests are properly configured for your environment.
 
-- **`./test`**: Contains tests for CDK code compliance against `cdk-nag`. You should modify these test files to match the resources defined in the `./infrastructure` folder.
+- **`./test`**: Jest assertions on the stack (rule filter, image build arg, scoped IAM, no retries, no alarm). `cdk-nag` runs during `cdk synth`, which `pnpm test` calls.
 
 ### Setup
 

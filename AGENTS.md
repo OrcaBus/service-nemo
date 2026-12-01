@@ -5,10 +5,10 @@ Read `.ai/context/repo-overview.md` before changing anything.
 
 ## Service
 
-**nemo**: A service that automatically runs nemo on workflow completion.
+**nemo**: A service that automatically runs the nemo-based tidy tools (tidydragen, tidywigits) on workflow completion.
 
-- Consumes: see `INCOMING_*` in `infrastructure/stage/constants.ts`
-- Emits: see `EVENT_SOURCE` and `EVENT_DETAIL_TYPE` in `app/nemo/lambdas/handler.py`
+- Consumes: `orcabus.workflowmanager` / `WorkflowRunStateChange`, only `status = SUCCEEDED` for the workflows configured in `infrastructure/stage/config.ts` (see `INCOMING_*` in `infrastructure/stage/constants.ts`)
+- Emits: `orcabus.nemo` / `NemoRunStateChange`, one per nemo run end with `status` `SUCCEEDED` or `FAILED` (see `EVENT_SOURCE` and `EVENT_DETAIL_TYPE` in `app/nemo/events.py`, schema in `specs/001-nemo-workflow-runner/contracts/`)
 
 When the events this service consumes or emits change, update the two lines above with
 the real event names.

@@ -1,131 +1,183 @@
-"""
-Tests for the Hello World Lambda handler.
-
-Uses unittest.mock.patch to mock the boto3 EventBridge client
-so no AWS credentials or network calls are required.
-"""
+"""Tests for the nemo Lambda handler. The runner and event emission are mocked."""
 
 import json
-import os
 from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
+from jsonschema import Draft202012Validator
 
-# Set env vars before importing the handler module so boto3 client initialises cleanly
-os.environ.setdefault("EVENT_BUS_NAME", "OrcaBusMain")
-os.environ.setdefault("AWS_DEFAULT_REGION", "ap-southeast-2")
-
-
-class TestHandler:
-    """Tests for the Lambda handler function."""
-
-    def test_handler_success(self, sample_wrsc_event):
-        """Handler processes a valid WRSC event and returns statusCode 200."""
-        mock_response = {
-            "FailedEntryCount": 0,
-            "Entries": [{"EventId": "mock-event-id-123"}],
-        }
-        with patch("nemo.lambdas.handler.events_client") as mock_client:
-            mock_client.put_events.return_value = mock_response
-
-            from nemo.lambdas.handler import lambda_handler
-
-            result = lambda_handler(sample_wrsc_event, None)
-
-        assert result["statusCode"] == 200
-        assert result["eventId"] == "mock-event-id-123"
-        mock_client.put_events.assert_called_once()
-
-    def test_handler_emits_correct_event_metadata(self, sample_wrsc_event):
-        """Emitted event has the correct source, detail-type and bus name."""
-        mock_response = {
-            "FailedEntryCount": 0,
-            "Entries": [{"EventId": "mock-event-id-456"}],
-        }
-        with patch("nemo.lambdas.handler.events_client") as mock_client:
-            mock_client.put_events.return_value = mock_response
-
-            from nemo.lambdas.handler import lambda_handler
-
-            lambda_handler(sample_wrsc_event, None)
-
-        entry = mock_client.put_events.call_args.kwargs["Entries"][0]
-        assert entry["Source"] == "orcabus.helloworld"
-        assert entry["DetailType"] == "HelloWorldEvent"
-        assert entry["EventBusName"] == "OrcaBusMain"
-
-    def test_handler_detail_contains_expected_fields(self, sample_wrsc_event):
-        """Emitted event detail contains the fields extracted from the incoming event."""
-        mock_response = {
-            "FailedEntryCount": 0,
-            "Entries": [{"EventId": "mock-event-id-789"}],
-        }
-        with patch("nemo.lambdas.handler.events_client") as mock_client:
-            mock_client.put_events.return_value = mock_response
-
-            from nemo.lambdas.handler import lambda_handler
-
-            lambda_handler(sample_wrsc_event, None)
-
-        entry = mock_client.put_events.call_args.kwargs["Entries"][0]
-        detail = json.loads(entry["Detail"])
-        assert detail["portalRunId"] == "20260312abcd1234"  # pragma: allowlist secret
-        assert detail["workflowName"] == "hello-world"
-        assert detail["status"] == "SUCCEEDED"
-        assert "processedAt" in detail
-
-    def test_handler_raises_on_eventbridge_failure(self, sample_wrsc_event):
-        """Handler raises RuntimeError when EventBridge rejects the event."""
-        mock_response = {
-            "FailedEntryCount": 1,
-            "Entries": [
-                {"ErrorCode": "ThrottlingException", "ErrorMessage": "Rate exceeded"}
-            ],
-        }
-        with patch("nemo.lambdas.handler.events_client") as mock_client:
-            mock_client.put_events.return_value = mock_response
-
-            from nemo.lambdas.handler import lambda_handler
-
-            with pytest.raises(RuntimeError, match="EventBridge put_events failed"):
-                lambda_handler(sample_wrsc_event, None)
+from nemo import runner
+from nemo.lambdas.handler import lambda_handler
+from nemo.runner import RunnerError, RunResult
+from tests.conftest import PORTAL_RUN_ID, WORKFLOW_NAME
 
 
-class TestModels:
-    """Tests for Pydantic model validation."""
+def _output_uri(output_id):
+    return f"s3://test-output-bucket/v0.0.1-test/output_date=2026-02-09/output_id={output_id}/"
 
-    def test_incoming_event_parses_hyphenated_detail_type(self, sample_wrsc_event):
-        """IncomingEvent parses the hyphenated 'detail-type' key correctly."""
-        from nemo.models import IncomingEvent
 
-        event = IncomingEvent.model_validate(sample_wrsc_event)
-        assert event.detail_type == "WorkflowRunStateChange"
+def _result(output_id):
+    now = datetime.now(tz=UTC)
+    return RunResult(output_id, "s3://in/", _output_uri(output_id), now, now)
 
-    def test_incoming_event_parses_nested_workflow(self, sample_wrsc_event):
-        """WorkflowRunStateChange detail is fully parsed including nested Workflow."""
-        from nemo.models import IncomingEvent
 
-        event = IncomingEvent.model_validate(sample_wrsc_event)
-        assert event.detail.workflow.name == "hello-world"
-        assert event.detail.workflow.version == "1.0.0"
-        assert (
-            event.detail.portalRunId == "20260312abcd1234"  # pragma: allowlist secret
-        )
+@pytest.fixture
+def emitted():
+    """Capture NemoRunStateChange details instead of calling EventBridge."""
+    with patch(
+        "nemo.lambdas.handler.events.emit_run_event", return_value="evt-1"
+    ) as mock:
+        yield mock
 
-    def test_nemo_event_detail_serializes_to_json(self):
-        """HelloWorldEventDetail serializes to valid JSON with expected fields."""
 
-        from nemo.models import HelloWorldEventDetail
+def _fake_run(**kwargs):
+    return _result(kwargs["output_id"])
 
-        detail = HelloWorldEventDetail(
-            portalRunId="20260312abcd1234",  # pragma: allowlist secret
-            workflowName="hello-world",
-            status="SUCCEEDED",
-            message="Hello World!",
-            processedAt=datetime.now(tz=UTC),
-        )
-        serialized = detail.model_dump_json()
-        parsed = json.loads(serialized)
-        assert parsed["portalRunId"] == "20260312abcd1234"  # pragma: allowlist secret
-        assert parsed["workflowName"] == "hello-world"
+
+def test_success_emits_one_succeeded_event(
+    run_env, sample_wrsc_event, emitted, contract_schema
+):
+    with patch("nemo.lambdas.handler.runner.run_nemo", side_effect=_fake_run) as run:
+        result = lambda_handler(sample_wrsc_event, None)
+
+    assert result["status"] == "SUCCEEDED"
+    run.assert_called_once()
+    assert run.call_args.kwargs["portal_run_id"] == "20260312abcd1234"
+    emitted.assert_called_once()
+    detail = emitted.call_args.args[0]
+    assert detail.status == "SUCCEEDED"
+    assert detail.portalRunId == "20260312abcd1234"  # pragma: allowlist secret
+    assert detail.outputId == result["outputId"]
+    assert detail.nemoVersion == "0.0.1-test"
+    assert detail.outputUri == _output_uri(result["outputId"])
+    Draft202012Validator(contract_schema).validate(
+        json.loads(detail.model_dump_json(exclude_none=True))
+    )
+
+
+def test_event_without_status_is_processed(run_env, sample_wrsc_event, emitted):
+    """Manual invoke: the status filter lives in the rule, so status is not required."""
+    del sample_wrsc_event["status"]
+    with patch("nemo.lambdas.handler.runner.run_nemo", side_effect=_fake_run) as run:
+        result = lambda_handler(sample_wrsc_event, None)
+    assert result["status"] == "SUCCEEDED"
+    run.assert_called_once()
+    emitted.assert_called_once()
+
+
+def test_minimal_manual_payload_is_processed(run_env, emitted):
+    """Manual invoke: only portalRunId and workflow.name, same shape the rule sends."""
+    payload = {"portalRunId": PORTAL_RUN_ID, "workflow": {"name": WORKFLOW_NAME}}
+    with patch("nemo.lambdas.handler.runner.run_nemo", side_effect=_fake_run) as run:
+        result = lambda_handler(payload, None)
+    assert result["status"] == "SUCCEEDED"
+    assert run.call_args.kwargs["portal_run_id"] == PORTAL_RUN_ID
+    emitted.assert_called_once()
+
+
+def test_unmapped_workflow_is_skipped_and_logged(
+    run_env, sample_wrsc_event, emitted, caplog
+):
+    sample_wrsc_event["workflow"]["name"] = "unmapped"
+    caplog.set_level("INFO")
+    with patch("nemo.lambdas.handler.runner.run_nemo") as run:
+        result = lambda_handler(sample_wrsc_event, None)
+    assert result["status"] == "skipped"
+    run.assert_not_called()
+    emitted.assert_not_called()
+    assert "not handled by this tool" in caplog.text
+
+
+def test_missing_portal_run_id_is_rejected_and_logged(
+    run_env, sample_wrsc_event, emitted, caplog
+):
+    del sample_wrsc_event["portalRunId"]
+    with patch("nemo.lambdas.handler.runner.run_nemo") as run:
+        result = lambda_handler(sample_wrsc_event, None)
+    assert result["status"] == "rejected"
+    run.assert_not_called()
+    emitted.assert_not_called()
+    assert "rejected invalid event" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        RunnerError("no parsable input files found"),
+        RunnerError("nemo tidy timed out"),
+        RunnerError("output upload failed with exit code 1"),
+        OSError(28, "No space left on device"),
+    ],
+)
+def test_failure_emits_one_failed_event_then_raises(
+    run_env, sample_wrsc_event, emitted, contract_schema, error
+):
+    with (
+        patch("nemo.lambdas.handler.runner.run_nemo", side_effect=error),
+        pytest.raises(type(error)),
+    ):
+        lambda_handler(sample_wrsc_event, None)
+
+    emitted.assert_called_once()
+    detail = emitted.call_args.args[0]
+    assert detail.status == "FAILED"
+    assert detail.outputUri is None
+    assert detail.error
+    Draft202012Validator(contract_schema).validate(
+        json.loads(detail.model_dump_json(exclude_none=True))
+    )
+
+
+def test_failed_event_error_hides_unexpected_exception_text(
+    run_env, sample_wrsc_event, emitted
+):
+    with (
+        patch(
+            "nemo.lambdas.handler.runner.run_nemo",
+            side_effect=ValueError("s3://secret/path"),
+        ),
+        pytest.raises(ValueError),
+    ):
+        lambda_handler(sample_wrsc_event, None)
+    assert emitted.call_args.args[0].error == "ValueError"
+
+
+def test_original_error_raised_even_if_failed_event_cannot_be_sent(
+    run_env, sample_wrsc_event
+):
+    with (
+        patch("nemo.lambdas.handler.runner.run_nemo", side_effect=RunnerError("boom")),
+        patch(
+            "nemo.lambdas.handler.events.emit_run_event",
+            side_effect=RuntimeError("bus down"),
+        ),
+        pytest.raises(RunnerError),
+    ):
+        lambda_handler(sample_wrsc_event, None)
+
+
+def test_rerun_gets_new_output_id_and_new_event(run_env, sample_wrsc_event, emitted):
+    with patch("nemo.lambdas.handler.runner.run_nemo", side_effect=_fake_run):
+        first = lambda_handler(sample_wrsc_event, None)
+        second = lambda_handler(sample_wrsc_event, None)
+    assert first["outputId"] != second["outputId"]
+    assert emitted.call_count == 2
+    assert {c.args[0].portalRunId for c in emitted.call_args_list} == {
+        "20260312abcd1234"  # pragma: allowlist secret
+    }
+
+
+def test_logs_include_run_ids_and_version(run_env, sample_wrsc_event, emitted, caplog):
+    caplog.set_level("INFO")
+    with patch("nemo.lambdas.handler.runner.run_nemo", side_effect=_fake_run):
+        result = lambda_handler(sample_wrsc_event, None)
+    started = next(r for r in caplog.records if "nemo run started" in r.getMessage())
+    fields = json.loads(started.getMessage())
+    assert fields["portal_run_id"] == "20260312abcd1234"
+    assert fields["output_id"] == result["outputId"]
+    assert fields["nemo_version"] == "0.0.1-test"
+
+
+def test_new_output_id_is_a_ulid():
+    assert len(runner.new_output_id()) == 26
