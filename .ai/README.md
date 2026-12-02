@@ -62,5 +62,4 @@ would actually type. The description is the only part Kiro sees before activatio
 
 | Skill | Purpose |
 | ----- | ------- |
-| `use-template` | Interviews the developer and converts this template into a real service. Removes itself when done. |
 | `update-dependencies` | Updates Node and Python dependencies. Minor and patch directly, major one version at a time after a breaking-change review, reverts and asks when unsure. Safe to re-run. |

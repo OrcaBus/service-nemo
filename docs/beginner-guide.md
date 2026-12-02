@@ -1,625 +1,234 @@
 # Beginner Guide
 
-This document explains the repository for someone who is new to AWS, Lambda, CDK, and event-driven services.
+This guide explains the Nemo service for someone new to it, or new to AWS, EventBridge and CDK.
+For day-to-day operation (changing versions, running by hand, failures, cross-account buckets),
+see [`operations.md`](operations.md).
 
-- [1. What This Repository Is](#1-what-this-repository-is)
-- [2. The Big Picture](#2-the-big-picture)
-- [3. What Happens End to End](#3-what-happens-end-to-end)
-- [4. The Main Technologies, Explained Simply](#4-the-main-technologies-explained-simply)
-  - [AWS](#aws)
-  - [Lambda](#lambda)
-    - [Step 1: Receive the event](#step-1-receive-the-event)
-    - [Step 2: Log the raw event](#step-2-log-the-raw-event)
-    - [Step 3: Validate the payload](#step-3-validate-the-payload)
-    - [Step 4: Build the outgoing event](#step-4-build-the-outgoing-event)
-    - [Step 5: Publish the outgoing event](#step-5-publish-the-outgoing-event)
-  - [EventBridge and the OrcaBus Event Bus](#eventbridge-and-the-orcabus-event-bus)
-  - [Pydantic](#pydantic)
-  - [boto3](#boto3)
-  - [IAM](#iam)
-  - [CDK](#cdk)
-  - [What "stack" Means Here](#what-stack-means-here)
-    - [Technology stack](#technology-stack)
-    - [CDK stack](#cdk-stack)
-- [5. The Repository Structure](#5-the-repository-structure)
-  - [Root level](#root-level)
-  - [Application code](#application-code)
-  - [Infrastructure code](#infrastructure-code)
-  - [Tests and CI](#tests-and-ci)
-- [6. The Actual AWS Resources Created](#6-the-actual-aws-resources-created)
-  - [1. OrcaBus event bus reference](#1-orcabus-event-bus-reference)
-  - [2. IAM role for Lambda](#2-iam-role-for-lambda)
-  - [3. Lambda layer](#3-lambda-layer)
-  - [4. Lambda function](#4-lambda-function)
-  - [5. EventBridge rule](#5-eventbridge-rule)
-- [7. How Deployment Works](#7-how-deployment-works)
-  - [Layer 1: The toolchain stack](#layer-1-the-toolchain-stack)
-  - [Layer 2: The application stack](#layer-2-the-application-stack)
-  - [Why there are multiple deploy modes](#why-there-are-multiple-deploy-modes)
-  - [Direct deploy mode](#direct-deploy-mode)
-- [8. Local Development, Explained](#8-local-development-explained)
-  - [Node.js dependencies](#nodejs-dependencies)
-  - [Python dependencies](#python-dependencies)
-  - [Typical setup flow](#typical-setup-flow)
-- [9. Useful Commands](#9-useful-commands)
-  - [Root project](#root-project)
-  - [Python app](#python-app)
-- [10. What You Would Usually Change When Starting a Real Service](#10-what-you-would-usually-change-when-starting-a-real-service)
-- [11. Things That Are Easy to Misunderstand](#11-things-that-are-easy-to-misunderstand)
-  - ["The Lambda is the service"](#the-lambda-is-the-service)
-  - ["CDK deploys the Python code directly"](#cdk-deploys-the-python-code-directly)
-  - ["Stateless means unimportant"](#stateless-means-unimportant)
-  - ["There is a complete stateful deployment path already"](#there-is-a-complete-stateful-deployment-path-already)
-- [12. File Reading Order for New Team Members](#12-file-reading-order-for-new-team-members)
-- [13. Short Glossary](#13-short-glossary)
-- [14. One-Sentence Summary](#14-one-sentence-summary)
+- [1. What the service does](#1-what-the-service-does)
+- [2. The flow from event to output](#2-the-flow-from-event-to-output)
+- [3. Concepts you need](#3-concepts-you-need)
+- [4. Where things live](#4-where-things-live)
+- [5. Where to change things](#5-where-to-change-things)
+- [6. The S3 layout](#6-the-s3-layout)
+- [7. The event this service publishes](#7-the-event-this-service-publishes)
+- [8. The AWS resources created](#8-the-aws-resources-created)
+- [9. How deployment works](#9-how-deployment-works)
+- [10. Local development](#10-local-development)
+- [11. Things that are easy to misunderstand](#11-things-that-are-easy-to-misunderstand)
+- [12. Reading order](#12-reading-order)
 
-## 1. What This Repository Is
+## 1. What the service does
 
-This repository is a template for a small AWS service.
+When a workflow run finishes successfully on the platform, this service tidies its output files
+into parquet tables, with no manual step.
 
-Its job is:
+It uses two tools from the [nemo](https://github.com/tidywf/nemo) family. Which one runs depends
+on the workflow name:
 
-1. Listen for a specific event on an AWS EventBridge bus.
-2. Run a Python Lambda function when that event arrives.
-3. Read and validate the event data.
-4. Publish a new event back onto the same shared bus.
+| Tool                                               | Workflows                                                                             |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [tidydragen](https://github.com/tidywf/tidydragen) | `bclconvert-interop-qc`, `dragen-tso500-ctdna`, `dragen-wgts-dna`, `dragen-wgts-rna`  |
+| [tidywigits](https://github.com/tidywf/tidywigits) | `oncoanalyser-wgts-dna-rna`, `oncoanalyser-wgts-dna`, `oncoanalyser-wgts-rna`, `sash` |
 
-In this template, the service listens for:
+The service has no API and no database. It is purely event-driven and stateless: an event comes
+in, a Lambda runs, files are written to S3 and another event goes out.
 
-- `WorkflowRunStateChange`
-- From source `orcabus.workflowmanager`
-- Only when the workflow name is `hello-world`
+Tidied output is not a clinical result. It needs review and sign-off by a qualified scientist
+before any clinical use.
 
-When that happens, it publishes a new event:
-
-- `HelloWorldEvent`
-- From source `orcabus.helloworld`
-
-## 2. The Big Picture
-
-At a high level, this repository has two different parts:
-
-1. A TypeScript infrastructure project.
-   This defines what AWS resources should exist.
-2. A Python application.
-   This contains the actual business logic that runs inside Lambda.
-
-That split is important:
-
-- `TypeScript + CDK` tells AWS what to create.
-- `Python + Lambda` is the code that actually runs when an event arrives.
-
-## 3. What Happens End to End
-
-The runtime flow is:
+## 2. The flow from event to output
 
 ```text
 Workflow Manager
-  -> sends WorkflowRunStateChange event
-  -> OrcaBus event bus (OrcaBusMain)
-  -> EventBridge rule filters for workflow.name = hello-world
-  -> Lambda function runs
-  -> Lambda validates event with Pydantic
-  -> Lambda publishes HelloWorldEvent
-  -> OrcaBus event bus (OrcaBusMain)
+   │  WorkflowRunStateChange (status SUCCEEDED, workflow name, portalRunId)
+   ▼
+OrcaBusMain event bus
+   │  one EventBridge rule per tool, matching only that tool's workflow names
+   ▼
+Lambda  (tidydragen or tidywigits, same code, different image)
+   1. validate the event, skip if the workflow is not this tool's
+   2. generate an output ID (ULID)
+   3. <tool>.R s3sync   input bucket  ──►  local /tmp
+   4. <tool>.R tidy     /tmp input    ──►  /tmp output (parquet)
+   5. aws s3 sync       /tmp output   ──►  output bucket
+   6. emit NemoRunStateChange (SUCCEEDED, or FAILED if any step failed)
+   ▼
+OrcaBusMain event bus
 ```
 
-So this service is not a web API and it does not wait for HTTP requests.
+Key facts:
 
-It is event-driven:
+- A run must finish inside one Lambda invocation (15 minutes).
+- Every matching event is a new run. Duplicates and re-deliveries each write a new output folder.
+  Nothing is overwritten or deleted.
+- A failed run is not retried. It emits a `FAILED` event, which is the operator alert, and the
+  invocation fails.
 
-- something happens elsewhere
-- an event is emitted
-- this service reacts to it
+## 3. Concepts you need
 
-## 4. The Main Technologies, Explained Simply
+**EventBridge and the OrcaBus bus.** Services publish events to a shared bus (`OrcaBusMain`). A
+rule is a filter on that bus that sends matching events to a target. Here the target is a Lambda.
+The rule passes only the event's `detail` to the Lambda.
 
-### AWS
+**Lambda container image.** A Lambda can run from a Docker image. Here the image is built on a
+published tool image (`ghcr.io/tidywf/tidydragen` or `tidywigits`), because the tools are R
+programs that a plain Python Lambda could not run. `app/Dockerfile` adds the Python handler and
+the AWS CLI on top.
 
-AWS is the cloud platform hosting this service.
+**IAM role.** What a Lambda is allowed to do. Each tool has its own role with the narrowest
+possible access: read only its own workflows' input folders, write only under its own output
+prefix, and no delete.
 
-The main AWS services used here are:
+**CDK and stacks.** The infrastructure is written in TypeScript with AWS CDK, which generates
+CloudFormation. A stack is one deployable unit. This repo has two levels: a toolchain stack that
+sets up the CI/CD pipeline, and a stage stack (`NemoStack`) with the actual resources, deployed
+to `beta`, `gamma` and `prod`.
 
-- `Lambda`: runs the Python code
-- `EventBridge`: transports events between services
-- `IAM`: controls permissions
-- `CloudWatch Logs`: stores Lambda logs
-- `CodePipeline`: automates deployment between environments
+**cdk-nag.** A check that runs during `cdk synth` and fails the build on insecure patterns. Any
+suppression needs a specific reason.
 
-### Lambda
+## 4. Where things live
 
-AWS Lambda is a way to run code without managing a server yourself.
+| Path                                       | What it is                                                    |
+| ------------------------------------------ | ------------------------------------------------------------- |
+| `app/nemo/lambdas/handler.py`              | Lambda entry point                                            |
+| `app/nemo/runner.py`                       | Runs the three steps, builds the S3 URIs, logs each step      |
+| `app/nemo/config.py`                       | Reads the Lambda environment                                  |
+| `app/nemo/events.py`, `app/nemo/models.py` | Emits the event, and the event models                         |
+| `app/schemas/`                             | JSON schema of the published event                            |
+| `app/Dockerfile`                           | Wraps a tool image as a Lambda image                          |
+| `infrastructure/stage/config.ts`           | Per-stage values: tool versions, workflows, buckets, prefixes |
+| `infrastructure/stage/deployment-stack.ts` | The stage stack: Lambdas, roles, rules, outputs               |
+| `infrastructure/stage/constants.ts`        | Event names, default sizing, timeout                          |
+| `infrastructure/toolchain/`                | The pipeline that deploys the stage stack to each environment |
+| `bin/deploy.ts`                            | CDK entry point                                               |
+| `test/`                                    | Jest tests on the stack (run `cdk-nag` too)                   |
+| `app/tests/`                               | Python unit tests                                             |
+| `docs/`                                    | This guide and the operations guide                           |
 
-You give AWS a function, and AWS runs it only when needed.
+## 5. Where to change things
 
-In this repository, the Lambda function lives in:
+| I want to…                     | Change                                                                                                                 |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| Use a new tool image version   | `defaultVersion` of the tool in `TOOLS` in `config.ts` (or `toolVersions` for one stage)                               |
+| Handle a new workflow          | Add its name to one tool's `workflows` list in `config.ts`                                                             |
+| Change a bucket or prefix      | `STAGE_CONFIG[stage]` in `config.ts`                                                                                   |
+| Bump the output layout version | The prefix in `TOOL_OUTPUT_PREFIXES` in `config.ts`, for example `tidydragen/v2`                                       |
+| Change memory or `/tmp` size   | `DEFAULT_MEMORY_MB`, `DEFAULT_EPHEMERAL_STORAGE_MB` in `constants.ts`, or `memoryMb` and `ephemeralStorageMb` per tool |
+| Change what a run does         | `app/nemo/runner.py` and `app/nemo/lambdas/handler.py`                                                                 |
 
-- `app/hello_world/lambdas/handler.py`
+A tool image version change needs only a config edit and a redeploy. A workflow name must belong
+to one tool only, and the stack refuses to deploy otherwise.
 
-**Configuration** (defined in `infrastructure/stage/deployment-stack.ts`):
+## 6. The S3 layout
 
-- Runtime: Python 3.12
-- Architecture: ARM64
-- Memory: 512 MB
-- Timeout: 28 seconds
+Input, read from the input bucket:
 
-**How this Lambda works, step by step:**
-
-#### Step 1: Receive the event
-
-AWS passes the OrcaBus event payload into `lambda_handler(event, context)`.
-
-#### Step 2: Log the raw event
-
-The handler writes the event to logs so debugging is easier.
-
-#### Step 3: Validate the payload
-
-This line is the key validation step:
-
-```python
-incoming = IncomingEvent.model_validate(event)
+```text
+<inputPrefix>/<workflow name>/<portalRunId>/
 ```
 
-That converts the raw dictionary into a typed Pydantic object (defined in `app/hello_world/models.py`).
+Output, written to the output bucket. The prefix is the tool name plus the layout version:
 
-If the payload shape is wrong, the function fails early instead of silently continuing with bad data.
+```text
+<tool>/<version>/output_date=<YYYY-MM-DD>/output_id=<outputId>/
+e.g. tidydragen/v1/output_date=2026-02-09/output_id=01J9ZQ…/
+```
 
-#### Step 4: Build the outgoing event
+The output uses Hive-style partitions, so tools such as Athena and DuckDB can filter by date and
+output ID. The date is the UTC start date of the run. Each run gets a new `outputId`, so an older
+run's output is never touched.
 
-The code creates a `HelloWorldEventDetail` object containing:
+## 7. The event this service publishes
 
-- `portalRunId`
-- `workflowName`
-- `status`
-- a generated message
-- `processedAt`
+`NemoRunStateChange` from `orcabus.nemo`, one per run, on success or failure. It links the
+`portalRunId` to the `outputId`.
 
-#### Step 5: Publish the outgoing event
+| Field                      | Meaning                                          |
+| -------------------------- | ------------------------------------------------ |
+| `portalRunId`              | The triggering workflow run                      |
+| `tool`                     | `tidydragen` or `tidywigits`                     |
+| `outputId`                 | ULID of this run, also in the output folder name |
+| `nemoVersion`              | Version (image tag) of the tool that ran         |
+| `workflowName`             | The triggering workflow                          |
+| `status`                   | `SUCCEEDED` or `FAILED`                          |
+| `outputUri`                | Output folder, only when `SUCCEEDED`             |
+| `error`                    | Short failure summary, only when `FAILED`        |
+| `startedAt`, `completedAt` | UTC timestamps                                   |
 
-The helper function `emit_event()` calls the OrcaBus event bus using `put_events`.
+The full contract is [`app/schemas/NemoRunStateChange.schema.json`](../app/schemas/NemoRunStateChange.schema.json).
+If a run is delivered more than once there will be several events for one `portalRunId`. Consumers
+should use the latest `completedAt`.
 
-If the bus reports a failed entry, the function raises an error.
+## 8. The AWS resources created
 
-That is intentional:
+Per tool (`tidydragen`, `tidywigits`), in the stage stack:
 
-- success means the event was published
-- failure means Lambda invocation fails
-- AWS can then retry according to the configured event delivery behavior
+| Resource         | Notes                                                                                                                 |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Lambda function  | ARM64 container image, 15 minute timeout, no async retries                                                            |
+| IAM role         | Named `nemo-<tool>`, least-privilege S3 access, `events:PutEvents` on the bus                                         |
+| EventBridge rule | On `OrcaBusMain`: source `orcabus.workflowmanager`, `WorkflowRunStateChange`, `SUCCEEDED`, this tool's workflow names |
+| Stack output     | `<tool>RoleArn`, for allowing the role in buckets owned by another account                                            |
 
-### EventBridge and the OrcaBus Event Bus
+The stack creates no alarm and no notification topic. The `FAILED` event is the alert: subscribe
+with your own EventBridge rule if you want notifications.
 
-EventBridge is AWS's event routing system.
+## 9. How deployment works
 
-Think of it as a central message bus:
+There are two layers:
 
-- one service publishes an event
-- EventBridge receives it
-- rules decide which consumers should react
+1. **Toolchain stack** (`OrcaBusStatelessNemoStack`), deployed in the toolchain account. It sets
+   up a CodePipeline.
+2. **Stage stack** (`NemoStack`), deployed by that pipeline to `beta`, `gamma` and `prod` on every
+   merge to `main`. This is where the Lambdas, roles and rules live.
 
-Within the OrcaBus platform, all services communicate through a shared bus called `OrcaBusMain`.
+CDK builds the Lambda images from `app/Dockerfile` during deployment, pulling the tool image from
+`ghcr.io`. A tag that does not exist fails the image build, and nothing is promoted.
 
-The event this service listens to — `WorkflowRunStateChange` — is published by the [Workflow Manager](https://github.com/OrcaBus/service-workflow-manager), which acts as a gatekeeper for all workflow state changes across the platform. Other services must consume workflow state events from the Workflow Manager only, never directly from execution services.
-
-In this repository:
-
-- the shared bus is the **OrcaBus event bus** (`OrcaBusMain`)
-- a rule listens for `WorkflowRunStateChange` from source `orcabus.workflowmanager`
-- the rule only matches events where `detail.workflow.name = hello-world`
-
-That filtering happens before Lambda runs, which is useful because the Lambda only wakes up for relevant events.
-
-### Pydantic
-
-Pydantic is a Python library used to validate structured data.
-
-Here, it makes sure the incoming event has the shape the Lambda expects.
-
-The models live in:
-
-- `app/hello_world/models.py`
-
-This helps catch bad or unexpected event payloads early.
-
-### boto3
-
-`boto3` is the AWS SDK for Python.
-
-In this service it is used to call:
-
-- `events.put_events`
-
-That is how the Lambda publishes `HelloWorldEvent` back to EventBridge.
-
-### IAM
-
-IAM controls what AWS resources are allowed to do.
-
-This Lambda has an execution role with permissions for:
-
-- writing logs to CloudWatch
-- publishing events to the OrcaBus event bus
-
-Without those permissions, the function could run but fail when trying to log or send events.
-
-### CDK
-
-AWS CDK is an infrastructure-as-code framework.
-
-Instead of manually creating AWS resources in the console, you define them in code.
-
-In this repository, CDK is written in TypeScript.
-
-That means files such as:
-
-- `bin/deploy.ts`
-- `infrastructure/stage/deployment-stack.ts`
-- `infrastructure/toolchain/stateless-stack.ts`
-
-describe the AWS infrastructure.
-
-### What "stack" Means Here
-
-The word "stack" can be confusing because it has two meanings.
-
-#### Technology stack
-
-This means the set of technologies used by the project.
-
-For this repository, the technology stack is roughly:
-
-- TypeScript
-- AWS CDK
-- Python
-- AWS Lambda
-- AWS EventBridge
-- IAM
-- GitHub Actions
-
-#### CDK stack
-
-In AWS CDK, a stack is a deployable unit of infrastructure.
-
-You can think of a stack as "one package of AWS resources that CDK deploys together".
-
-This repo currently contains these important stack concepts:
-
-- `StatelessStack`
-  Creates the deployment pipeline in the toolchain account.
-- `HelloWorldStack`
-  Creates the actual application resources such as the Lambda, IAM role, layer, and EventBridge rule.
-- `StatefulStack`
-  Still a placeholder template and not fully configured yet.
-
-## 5. The Repository Structure
-
-### Root level
-
-- `README.md`
-  Service overview and deployment notes.
-- `bin/deploy.ts`
-  Main CDK entrypoint. It decides which stack to create based on `deployMode`.
-- `package.json`
-  Node/TypeScript dependencies and CDK commands.
-- `Makefile`
-  Convenience commands for install, lint, and tests.
-
-### Application code
-
-- `app/hello_world/lambdas/handler.py`
-  Lambda entrypoint.
-- `app/hello_world/models.py`
-  Pydantic models for incoming and outgoing event data.
-- `app/requirements.txt`
-  Python runtime dependencies packaged for Lambda.
-- `app/requirements-dev.txt`
-  Python development and test dependencies.
-- `app/tests/`
-  Python tests for the Lambda application.
-
-### Infrastructure code
-
-- `infrastructure/stage/deployment-stack.ts`
-  Defines the AWS resources the application needs in one environment.
-- `infrastructure/stage/config.ts`
-  Supplies stage-specific configuration.
-- `infrastructure/stage/constants.ts`
-  Central place for event names, bus names, and app paths.
-- `infrastructure/toolchain/stateless-stack.ts`
-  Defines the deployment pipeline.
-- `infrastructure/toolchain/stateful-stack.ts`
-  Template placeholder for future stateful resources.
-
-### Tests and CI
-
-- `test/`
-  Infrastructure tests, mainly around CDK and `cdk-nag`.
-- `.github/workflows/pr-tests.yml`
-  Pull request checks run by GitHub Actions.
-
-## 6. The Actual AWS Resources Created
-
-The main application stack is `HelloWorldStack`.
-
-That stack creates:
-
-### 1. OrcaBus event bus reference
-
-The code does not create a new bus.
-
-Instead, it connects to the existing OrcaBus event bus by name:
-
-- `OrcaBusMain`
-
-### 2. IAM role for Lambda
-
-This role is assumed by the Lambda service and gives the function permission to:
-
-- write logs
-- call `events:PutEvents`
-
-### 3. Lambda layer
-
-The layer packages Python dependencies from the `app/` directory.
-
-This exists so the Lambda function can use installed libraries such as Pydantic and boto3-related code without manually copying them into every file.
-
-### 4. Lambda function
-
-The function is named `HelloWorldFunction` in CDK.
-
-It runs the Python handler:
-
-- file: `hello_world/lambdas/handler.py`
-- function: `lambda_handler`
-
-It also receives this environment variable:
-
-- `EVENT_BUS_NAME`
-
-That tells the function which OrcaBus event bus to publish to.
-
-### 5. EventBridge rule
-
-The rule named `WorkflowRunStateChangeRule` listens to the bus and only forwards matching events to Lambda.
-
-This is important because it means filtering happens in infrastructure, not only in Python code.
-
-## 7. How Deployment Works
-
-Deployment has two layers in this repository.
-
-### Layer 1: The toolchain stack
-
-The `StatelessStack` creates the deployment pipeline.
-
-Its job is not to run the application.
-
-Its job is to create the automation that will later deploy the application into environments such as:
-
-- `beta`
-- `gamma`
-- `prod`
-
-This is defined in:
-
-- `infrastructure/toolchain/stateless-stack.ts`
-
-### Layer 2: The application stack
-
-The `HelloWorldStack` creates the actual runtime resources:
-
-- Lambda
-- IAM role
-- Lambda layer
-- EventBridge rule
-
-This is defined in:
-
-- `infrastructure/stage/deployment-stack.ts`
-
-### Why there are multiple deploy modes
-
-`bin/deploy.ts` chooses what CDK creates based on `deployMode`.
-
-The important modes are:
-
-- `stateless`
-  Creates the pipeline stack.
-- `direct`
-  Deploys `HelloWorldStack` directly into the current AWS account and region.
-- `stateful`
-  Placeholder mode for future stateful infrastructure. It is not ready in this template.
-
-### Direct deploy mode
-
-The `direct` mode is useful for manual development or experiments because it bypasses the toolchain pipeline and deploys the application stack directly.
-
-In `direct` mode:
-
-- account comes from `CDK_DEFAULT_ACCOUNT`
-- region comes from `CDK_DEFAULT_REGION` or defaults to `ap-southeast-2`
-- event bus comes from `EVENT_BUS_NAME` or defaults to `OrcaBusMain`
-- stage is set to `dev`
-
-## 8. Local Development, Explained
-
-This repository actually has two dependency systems:
-
-### Node.js dependencies
-
-These are for the CDK and TypeScript side of the project.
-
-Installed from:
-
-- `package.json`
-
-Used for:
-
-- CDK commands
-- TypeScript compilation
-- infrastructure tests
-
-### Python dependencies
-
-These are for the Lambda application.
-
-Installed from:
-
-- `app/requirements.txt`
-- `app/requirements-dev.txt`
-
-Used for:
-
-- Lambda runtime packages
-- Python tests
-- linting/formatting inside `app/`
-
-### Typical setup flow
-
-From the repository root:
+Useful commands:
 
 ```sh
-corepack enable pnpm
-make install
+pnpm cdk-stateless ls                 # list the stacks
+pnpm cdk-stateless synth              # generate the templates, runs cdk-nag
 ```
 
-From the `app/` directory:
+Deployments normally go through the pipeline. See the root [README](../README.md) for the manual
+deploy commands.
+
+## 10. Local development
 
 ```sh
-make install
+make install                          # Node dependencies
+cd app && make install && cd ..       # Python dependencies, use a virtualenv
+
+make check-all                        # lint and format checks, what CI runs
+make fix-all                          # auto-fix
+
+cd app && make test                   # Python unit tests, no Docker needed
+pnpm test                             # type-check, Jest, and cdk synth (Docker must be running)
 ```
 
-That means:
+Pre-commit blocks commits to `main`, so work on a branch. Use synthetic data only in tests and
+test runs. Never put real participant data in test buckets.
 
-- root install prepares the CDK/TypeScript project
-- `app/` install prepares the Python Lambda project
+## 11. Things that are easy to misunderstand
 
-## 9. Useful Commands
+- **"Two Lambdas means two codebases."** No. Both run the same code. The image underneath and the
+  `NEMO_TOOL` variable are what differ.
+- **"The handler checks the workflow status."** No. The EventBridge rule filters on `SUCCEEDED`,
+  so a manual invoke needs only `portalRunId` and `workflow.name`.
+- **"A re-run overwrites the old output."** No. Every run has a new `outputId` and folder.
+- **"A failed run retries by itself."** No. Re-run by invoking the Lambda or replaying the event.
+- **"A crash always produces a `FAILED` event."** Only failures the handler can catch do. An
+  out-of-memory kill or a hard timeout emits no event, and shows only in Lambda logs and metrics.
+- **"The role's own permissions are enough for a bucket in another account."** No. The bucket
+  owner must also allow the role in the bucket policy.
 
-### Root project
+## 12. Reading order
 
-```sh
-make install
-make check
-make test
-```
-
-What they do:
-
-- `make install`
-  Installs Node dependencies with `pnpm install --frozen-lockfile`
-- `make check`
-  Runs security and formatting checks for the root project
-- `make test`
-  Runs TypeScript compile plus Jest tests
-
-### Python app
-
-From `app/`:
-
-```sh
-make install
-make check
-make test
-make fix
-```
-
-What they do:
-
-- `make install`
-  Installs Python development dependencies
-- `make check`
-  Runs `ruff` lint checks
-- `make test`
-  Runs `pytest`
-- `make fix`
-  Applies `ruff` fixes and formatting
-
-## 10. What You Would Usually Change When Starting a Real Service
-
-This repo is a template, so several values still represent the example service.
-
-Typical changes include:
-
-1. Rename the service from `hello-world` to the real service name.
-2. Update incoming and outgoing event names.
-3. Replace the example Lambda business logic.
-4. Update the GitHub repository and pipeline names in the toolchain stack.
-5. Remove or complete the placeholder `StatefulStack` if the service needs databases, buckets, or queues.
-6. Adjust tests so they reflect the real resources and rules.
-
-Also search for:
-
-- `TODO:`
-
-There are still template placeholders in the repository.
-
-## 11. Things That Are Easy to Misunderstand
-
-### "The Lambda is the service"
-
-Partly true, but incomplete.
-
-The Lambda is the code that runs, but the service also depends on:
-
-- the EventBridge rule that triggers it
-- the IAM role that grants permissions
-- the deployment pipeline that ships it
-- the event bus it listens to and publishes to
-
-### "CDK deploys the Python code directly"
-
-Not exactly.
-
-CDK defines the Lambda resource and packages the application code so AWS can run it, but CDK itself is the infrastructure definition layer.
-
-### "Stateless means unimportant"
-
-No.
-
-Stateless just means the service does not keep durable data such as:
-
-- databases
-- S3 objects
-- queues that hold business state
-
-This service still performs useful work; it just does not store data long term.
-
-### "There is a complete stateful deployment path already"
-
-No.
-
-The repository contains a `StatefulStack` template, but it still has placeholder values and is not ready for use as-is.
-
-## 12. File Reading Order for New Team Members
-
-If someone is completely new to the project, this is the best reading order:
-
-1. `README.md`
-2. `docs/beginner-guide.md`
-3. `bin/deploy.ts`
-4. `infrastructure/stage/deployment-stack.ts`
-5. `app/hello_world/lambdas/handler.py`
-6. `app/hello_world/models.py`
-7. `infrastructure/toolchain/stateless-stack.ts`
-
-That order helps because it goes from overview to infrastructure to runtime logic to deployment automation.
-
-## 13. Short Glossary
-
-- `Event`: a message saying that something happened
-- `OrcaBus event bus` (`OrcaBusMain`): the shared channel through which all OrcaBus platform services communicate
-- `Rule`: filter that decides which events should trigger which targets
-- `Lambda`: serverless function that runs on demand
-- `IAM role`: AWS permission identity used by the Lambda
-- `CDK`: code that defines AWS resources
-- `Stack`: one deployable group of AWS resources
-- `Pipeline`: automation that builds and deploys code
-- `Stateless`: does not persist business data long term
-- `Pydantic`: Python library for validating structured data
-
-## 14. One-Sentence Summary
-
-This repository is a template for an event-driven AWS service where TypeScript CDK defines the cloud resources and a Python Lambda reacts to EventBridge events, validates them, and emits a new event.
+1. This guide.
+2. `infrastructure/stage/config.ts`, to see what is configured per stage.
+3. `infrastructure/stage/deployment-stack.ts`, to see what is created.
+4. `app/nemo/lambdas/handler.py`, then `app/nemo/runner.py`, to see what a run does.
+5. [`operations.md`](operations.md), to learn how to operate it.

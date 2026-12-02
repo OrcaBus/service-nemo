@@ -16,7 +16,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILLS_DIR = REPO_ROOT / '.ai' / 'skills'
-TOOL_DIRS = ['.kiro/skills']  # add another tool's skills folder here to support it
+TOOL_DIRS = ['.kiro/skills', '.claude/skills']  # add another tool's skills folder here to support it
 POINTER_RE = re.compile(r'\.ai/skills/([A-Za-z0-9_-]+)/SKILL\.md')
 FRONTMATTER_RE = re.compile(r'^---\r?\n(.*?)\r?\n---\r?\n(.*)$', re.DOTALL)
 
