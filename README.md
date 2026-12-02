@@ -34,17 +34,11 @@ Nemo Service
 New Here? Start Here
 --------------------------------------------------------------------------------
 
-If you are not familiar with AWS, Lambda, EventBridge, or CDK, read the beginner guide first:
+If you are new to this service, or to AWS, EventBridge or CDK, read the guide first:
 
-- [`docs/beginner-guide.md`](docs/beginner-guide.md)
-
-That guide explains:
-
-- what this service does in plain language
-- what "stack" means in this repository
-- how Lambda, EventBridge, IAM, and CDK fit together
-- how deployment works across toolchain and environment stacks
-- which files to read first
+- [`docs/beginner-guide.md`](docs/beginner-guide.md): what the service does, the flow from event to output, where to change things, and which files to read first
+- [`docs/operations.md`](docs/operations.md): changing tool versions or workflows, running a run by hand, finding failures, and buckets in other accounts
+- [`app/README.md`](app/README.md): the Python code, its configuration and how to test it
 
 
 Service Description
@@ -61,7 +55,9 @@ The workflow name decides the tool: [tidydragen](https://github.com/tidywf/tidyd
 Each tool has its own container-image Lambda, built on the published tool image at a configured version. The Lambda syncs the run's
 files from S3 (`<tool>.R s3sync`), tidies them to parquet (`<tool>.R tidy`), and writes them to a new
 output folder in S3. It then emits one `NemoRunStateChange` event linking the portal run ID to the
-output ID. See [`docs/operations.md`](docs/operations.md) for operating notes.
+output ID. Tool versions, workflows, buckets and prefixes per stage are set in
+[`infrastructure/stage/config.ts`](infrastructure/stage/config.ts). See
+[`docs/operations.md`](docs/operations.md) for operating notes.
 
 Tidied output is not a clinical result. It needs review and sign-off by a qualified scientist before any clinical use.
 
@@ -79,7 +75,7 @@ This service does not expose any API endpoints. It is purely event-driven.
 
 | Name / DetailType   | Source                | Schema Link | Description                                         |
 |---------------------|-----------------------|-------------|-----------------------------------------------------|
-| `NemoRunStateChange` | `orcabus.nemo`       | [`NemoRunStateChange.schema.json`](specs/001-nemo-workflow-runner/contracts/NemoRunStateChange.schema.json) | Emitted once when a nemo run ends, `status` `SUCCEEDED` or `FAILED`. The `FAILED` event is the operator alert. |
+| `NemoRunStateChange` | `orcabus.nemo`       | [`NemoRunStateChange.schema.json`](app/schemas/NemoRunStateChange.schema.json) | Emitted once when a tidy run ends, `status` `SUCCEEDED` or `FAILED`. Carries `portalRunId`, `outputId`, `tool`, `nemoVersion` (the tool image version), `workflowName`, `startedAt`, `completedAt`, and `outputUri` or `error`. The `FAILED` event is the operator alert. |
 
 ### (Internal) Data states & persistence model
 
@@ -87,15 +83,16 @@ This service is stateless. No data is persisted.
 
 ### Major Business Rules
 
-- Only `SUCCEEDED` workflow runs of configured workflows start a run (EventBridge rule filter). A workflow with no mapping starts no run and is logged.
-- Every matching event is a new run, including duplicates and re-deliveries. Each run writes a new output folder `<outputPrefix>/output_date=<YYYY-MM-DD>/output_id=<outputId>/` (for example `v1/output_date=2026-02-09/output_id=<ULID>/`); earlier output is kept. Input is read from `<inputPrefix>/<workflow name>/<portalRunId>/`.
+- The workflow name decides the tool. Each tool has its own rule and Lambda, and a workflow name belongs to one tool only.
+- Only `SUCCEEDED` workflow runs of a tool's workflows start a run (EventBridge rule filter). The handler does not re-check the status. A workflow outside the tool's list is skipped and logged.
+- Every matching event is a new run, including duplicates and re-deliveries. Each run writes a new output folder `<outputPrefix>/output_date=<YYYY-MM-DD>/output_id=<outputId>/` (for example `tidydragen/v1/output_date=2026-02-09/output_id=<ULID>/`); earlier output is kept and nothing is deleted. Input is read from `<inputPrefix>/<workflow name>/<portalRunId>/`.
 - A failed run is not retried. It emits a `FAILED` event and the Lambda invocation fails. Re-run by re-delivering the event.
 - Multiple events can exist for one portal run ID. Consumers use the latest `completedAt`.
 - A crash the handler cannot catch (for example out of memory) emits no event. It is visible in Lambda logs and metrics only.
 
 ### Permissions & Access Control
 
-No authentication or authorisation controls apply. The service is triggered exclusively via EventBridge rules and does not expose any user-facing interface.
+The service has no user-facing interface and is triggered only by EventBridge rules. Each tool Lambda runs under its own role (`nemo-tidydragen`, `nemo-tidywigits`) with least-privilege S3 access: read only on its own workflows' input folders, write only under its own output prefix, and no delete. Buckets in another account need a bucket policy that allows these roles, see [`docs/operations.md`](docs/operations.md#buckets-in-another-account).
 
 ### Change Management
 
@@ -117,7 +114,7 @@ Infrastructure is managed via CDK. This service has a single CDK entry point: `c
 
 - **`tidydragenFunction`, `tidywigitsFunction`** — one ARM64 container-image Lambda per tool, built from `app/Dockerfile` on `ghcr.io/tidywf/<tool>:<version>`, 15 minute timeout, no async retries.
 - **`tidydragenRule`, `tidywigitsRule`** — EventBridge rule per tool on `OrcaBusMain` that matches `WorkflowRunStateChange` events with `detail.status = SUCCEEDED` and `detail.workflow.name` in that tool's workflows.
-- **Lambda roles** — `events:PutEvents` on the bus, read on the input S3 folders of that tool's workflows only, write on the output S3 prefix (no delete).
+- **Lambda roles** (`nemo-tidydragen`, `nemo-tidywigits`) — `events:PutEvents` on the bus, read on the input S3 folders of that tool's workflows only, write under that tool's output S3 prefix (no delete). The role ARNs are stack outputs (`tidydragenRoleArn`, `tidywigitsRoleArn`).
 
 ### CDK Commands
 
@@ -140,7 +137,7 @@ Examples:
 # Deploy the toolchain pipeline stack (sets up CodePipeline in the bastion account)
 pnpm cdk-stateless deploy -e OrcaBusStatelessNemoStack
 
-# Manually deploy the HelloWorld stack to the beta (dev) environment
+# Manually deploy the stage stack to the beta (dev) environment
 pnpm cdk-stateless deploy OrcaBusStatelessNemoStack/DeploymentPipeline/OrcaBusBeta/NemoStack -e
 ```
 
@@ -185,7 +182,10 @@ The root of the project is an AWS CDK project where the main application logic l
 
 The project is organized into the following key directories:
 
-- **`./app`**: Contains the main application logic. You can open the code editor directly in this folder, and the application should run independently.
+- **`./app`**: The Python Lambda code and its tests. You can open the code editor directly in this folder, and the application should run independently. See [`app/README.md`](app/README.md).
+  - **`./app/nemo`**: `lambdas/handler.py` (entry point), `runner.py` (runs the tool), `config.py` (environment), `events.py` (emits the event), `models.py` (event models).
+  - **`./app/schemas`**: the JSON schema of the published `NemoRunStateChange` event.
+  - **`./app/Dockerfile`**: wraps a tidy tool image (tidydragen or tidywigits) as a Lambda image.
 
 - **`./bin/deploy.ts`**: Serves as the entry point of the application. It initializes the `stateless` root stack. This service has no stateful resources.
 
@@ -197,7 +197,9 @@ The project is organized into the following key directories:
 
 - **`.github/workflows/pr-tests.yml`**: Configures GitHub Actions to run tests for `make check` (linting and code style), tests defined in `./test`, and `make test` for the `./app` directory. Modify this file as needed to ensure the tests are properly configured for your environment.
 
-- **`./test`**: Jest assertions on the stack (rule filter, image build arg, scoped IAM, no retries, no alarm). `cdk-nag` runs during `cdk synth`, which `pnpm test` calls.
+- **`./test`**: Jest assertions on the stack (one Lambda and rule per tool, build args, scoped IAM, output prefixes, role names and outputs, no retries, no alarm). `cdk-nag` runs during `cdk synth`, which `pnpm test` calls.
+
+- **`./docs`**: [`beginner-guide.md`](docs/beginner-guide.md) (how it works) and [`operations.md`](docs/operations.md) (running and operating it).
 
 ### Setup
 
@@ -224,7 +226,9 @@ make install
 
 #### First Steps
 
-Search for all instances of `TODO:` comments in the codebase and update them as appropriate for your service. This includes replacing placeholder values (such as stack names, GitHub repo, and pipeline names).
+1. Read [`docs/beginner-guide.md`](docs/beginner-guide.md).
+2. Run `make install`, then `cd app && make install`.
+3. Run the checks and tests described below to confirm your setup works.
 
 ### Conventions
 
@@ -254,7 +258,7 @@ make fix
 
 ### Testing
 
-Unit tests are available for the Lambda handler and Pydantic models. Test code is hosted alongside business logic in `./app/tests/`.
+Unit tests cover the handler, runner, config, events and models, with subprocesses and AWS calls mocked. Test code is in `./app/tests/`. The CDK tests are in `./test/`.
 
 ```sh
 # Python unit tests (no Docker required)
@@ -264,7 +268,7 @@ cd app && make test
 pnpm test
 ```
 
-> **Note:** The CDK tests synthesize the Lambda layer using Docker. If Docker is not running, `pnpm test` will fail with `Cannot connect to the Docker daemon`. Start Docker Desktop before running CDK tests locally.
+> **Note:** `pnpm test` synthesizes the stack, which builds the two Lambda container images from `app/Dockerfile` and pulls the tool images from `ghcr.io`. Docker must be running, or it fails with `Cannot connect to the Docker daemon`. Start Docker Desktop first.
 
 
 Glossary & References
@@ -279,3 +283,8 @@ Service specific terms:
 | WRSC           | `WorkflowRunStateChange` — OrcaBus event emitted by the Workflow Manager on every state transition |
 | `portalRunId`  | Unique identifier for a workflow run, used to correlate events across services                     |
 | `OrcaBusMain`  | The shared AWS EventBridge event bus used by all OrcaBus services                                  |
+| nemo           | R framework for tidying bioinformatics workflow outputs ([tidywf/nemo](https://github.com/tidywf/nemo)) |
+| tidydragen, tidywigits | The nemo-based tools, one per workflow family. Each is published as a container image and run in its own Lambda |
+| Tool           | One of `tidydragen` or `tidywigits`. The workflow name decides which                                |
+| `outputId`     | ULID generated for each run before the tool starts. Links the output folder to the event            |
+| Output prefix  | Per tool: the tool name and the output layout version, for example `tidydragen/v1`                  |

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "NemoRunStateChange.schema.json",
+  "title": "NemoRunStateChange",
+  "description": "Emitted once when a tidy run (tidydragen or tidywigits) ends. Links portalRunId to outputId. A re-delivered trigger produces a new run and a new event for the same portalRunId; consumers use the latest completedAt. Tidied output is not a clinical result and needs qualified scientist review before clinical use.",
+  "type": "object",
+  "x-eventbridge": {
+    "source": "orcabus.nemo",
+    "detail-type": "NemoRunStateChange",
+    "bus": "OrcaBusMain",
+    "note": "Name proposed, confirm with platform team before registering the schema."
+  },
+  "required": [
+    "version",
+    "portalRunId",
+    "tool",
+    "outputId",
+    "nemoVersion",
+    "workflowName",
+    "status",
+    "startedAt",
+    "completedAt"
+  ],
+  "properties": {
+    "version": { "const": "1" },
+    "portalRunId": { "type": "string", "minLength": 1 },
+    "tool": {
+      "enum": ["tidydragen", "tidywigits"],
+      "description": "Tidy tool that processed the run. Chosen from the triggering workflow name."
+    },
+    "outputId": {
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+      "description": "ULID generated before nemo is launched."
+    },
+    "nemoVersion": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Version (image tag) of the tidy tool named in `tool`."
+    },
+    "workflowName": {
+      "type": "string",
+      "description": "Triggering OrcaBus workflow name."
+    },
+    "status": { "enum": ["SUCCEEDED", "FAILED"] },
+    "outputUri": {
+      "type": "string",
+      "pattern": "^s3://",
+      "description": "Per-run output folder, `<tool>/<layout version>/output_date=<date>/output_id=<outputId>/`. Present only when status is SUCCEEDED."
+    },
+    "error": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Short failure summary. Present only when status is FAILED."
+    },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "completedAt": { "type": "string", "format": "date-time" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "SUCCEEDED" } } },
+      "then": { "required": ["outputUri"], "not": { "required": ["error"] } }
+    },
+    {
+      "if": { "properties": { "status": { "const": "FAILED" } } },
+      "then": { "required": ["error"], "not": { "required": ["outputUri"] } }
+    }
+  ],
+  "additionalProperties": false
+}

@@ -3,10 +3,8 @@ from pathlib import Path
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = (
-    REPO_ROOT
-    / "specs/001-nemo-workflow-runner/contracts/NemoRunStateChange.schema.json"
+    Path(__file__).resolve().parents[1] / "schemas/NemoRunStateChange.schema.json"
 )
 
 WORKFLOW_NAME = "test-workflow"

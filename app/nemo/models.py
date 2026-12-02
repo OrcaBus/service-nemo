@@ -3,7 +3,7 @@ Pydantic models for the nemo service events.
 
 Incoming: WorkflowRunStateChange from orcabus.workflowmanager
 Outgoing: NemoRunStateChange emitted by this service, see
-specs/001-nemo-workflow-runner/contracts/NemoRunStateChange.schema.json
+app/schemas/NemoRunStateChange.schema.json
 """
 
 from __future__ import annotations
