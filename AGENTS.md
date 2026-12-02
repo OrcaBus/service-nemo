@@ -8,23 +8,25 @@ Read `.ai/context/repo-overview.md` before changing anything.
 **nemo**: A service that automatically runs the nemo-based tidy tools (tidydragen, tidywigits) on workflow completion.
 
 - Consumes: `orcabus.workflowmanager` / `WorkflowRunStateChange`, only `status = SUCCEEDED` for the workflows configured in `infrastructure/stage/config.ts` (see `INCOMING_*` in `infrastructure/stage/constants.ts`)
-- Emits: `orcabus.nemo` / `NemoRunStateChange`, one per nemo run end with `status` `SUCCEEDED` or `FAILED` (see `EVENT_SOURCE` and `EVENT_DETAIL_TYPE` in `app/nemo/events.py`, schema in `specs/001-nemo-workflow-runner/contracts/`)
+- Emits: `orcabus.nemo` / `NemoRunStateChange`, one per tidy run end with `status` `SUCCEEDED` or `FAILED` (see `EVENT_SOURCE` and `EVENT_DETAIL_TYPE` in `app/nemo/events.py`, schema in `app/schemas/`)
 
-When the events this service consumes or emits change, update the two lines above with
-the real event names.
+Keep the two lines above in sync with the code when the events this service consumes or emits
+change.
 
 ## What this is
 
 An OrcaBus microservice deployed through a CDK pipeline. The application is in `app/`.
-Infrastructure is TypeScript CDK (`infrastructure/`, `bin/`, `test/`). What the service does is
-up to its developers, so read the code instead of assuming.
+Infrastructure is TypeScript CDK (`infrastructure/`, `bin/`, `test/`). For how it works, read
+`docs/beginner-guide.md`, then the code.
 
 ## Commands
 
 - `make install` installs Node dependencies.
-- `make check-all` runs lint and format checks (this is what CI runs).
+- `make check-all` runs lint and format checks (this is what CI runs). It includes `pnpm audit`,
+  which currently fails on a `cross-spawn` advisory in a dev dependency.
 - `make fix-all` auto-fixes formatting and lint.
-- `pnpm test` type-checks and runs CDK tests. Docker must be running.
+- `pnpm test` type-checks, runs the CDK tests and synthesizes the stack. Synthesis builds the Lambda
+  images and pulls the tool images from `ghcr.io`, so it needs Docker running and network access.
 - `cd app && make install && make test` runs the app unit tests.
 
 `app/Makefile` must keep the targets `install`, `check`, `test` and `fix`.
@@ -38,7 +40,11 @@ CI and the deployment pipeline call them.
 - `cdk-nag` must report no errors or warnings. Suppressions need a specific reason.
 - Platform rules (event naming, event design, testing) live in the private `OrcaBus/ai-context`
   repo. `.ai/context/platform-rules.md` says how to read them with `gh`.
-- Never commit secrets, tokens or account-specific values.
+- Never commit secrets, tokens or credentials. AWS account IDs in bucket names are acceptable.
+- Output is never deleted or overwritten. Every run writes a new folder. Do not add `--delete` to
+  the upload or `s3:DeleteObject` to a role.
+- The Lambda role names `nemo-<tool>` are fixed, because buckets in other accounts may allow them by
+  name. Do not rename them.
 
 ## Skills
 

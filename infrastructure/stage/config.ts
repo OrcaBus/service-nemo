@@ -97,14 +97,20 @@ const STAGE_CONFIG: Record<StageName, StageConfig> = {
       bucket: PIPELINE_CACHE_BUCKET.BETA,
       prefix: `${PIPELINE_CACHE_PREFIX.BETA}analysis`,
     },
-    output: { bucket: 'ccgcm-nemo-test1', prefixes: TOOL_OUTPUT_PREFIXES },
+    output: {
+      bucket: 'derived-secondary-data-dev-503977275616-ap-southeast-2',
+      prefixes: TOOL_OUTPUT_PREFIXES,
+    },
   },
   GAMMA: {
     input: {
       bucket: PIPELINE_CACHE_BUCKET.GAMMA,
       prefix: `${PIPELINE_CACHE_PREFIX.GAMMA}analysis`,
     },
-    output: { bucket: 'umccr-temp-stg', prefixes: TOOL_OUTPUT_PREFIXES },
+    output: {
+      bucket: 'derived-secondary-data-dev-503977275616-ap-southeast-2',
+      prefixes: TOOL_OUTPUT_PREFIXES,
+    },
   },
   PROD: {
     input: {
@@ -112,7 +118,7 @@ const STAGE_CONFIG: Record<StageName, StageConfig> = {
       prefix: `${PIPELINE_CACHE_PREFIX.PROD}analysis`,
     },
     output: {
-      bucket: 'derived-secondary-data-503977275616-ap-southeast-2-an',
+      bucket: 'derived-secondary-data-prod-503977275616-ap-southeast-2',
       prefixes: TOOL_OUTPUT_PREFIXES,
     },
   },
