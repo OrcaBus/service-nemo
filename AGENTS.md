@@ -49,8 +49,10 @@ CI and the deployment pipeline call them.
 ## Skills
 
 To update out-of-date dependencies, use the `update-dependencies` skill
-(`.ai/skills/update-dependencies/SKILL.md`). Run it with the `dep-updater` agent
+(`.ai/skills/update-dependencies/SKILL.md`). In Kiro, run it with the `dep-updater` agent
 (`.kiro/agents/dep-updater.md`), which holds the command and file permissions the skill needs.
+In Claude Code, run `/update-dependencies`; it has no separate permission setup, so review what it
+does.
 
-Skills live in `.ai/skills/`. `.kiro/skills/` holds stubs that point there.
+Skills live in `.ai/skills/`. `.kiro/skills/` and `.claude/skills/` hold stubs that point there.
 Run `python3 .ai/scripts/check_skills.py` after adding or changing a skill.
