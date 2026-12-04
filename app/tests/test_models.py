@@ -88,3 +88,35 @@ def test_minimal_manual_payload_is_accepted():
 def test_missing_required_fields_are_rejected(payload):
     with pytest.raises(ValidationError):
         WorkflowRunStateChange.model_validate(payload)
+
+
+def test_instrument_run_id_read_from_payload():
+    event = WorkflowRunStateChange.model_validate(
+        {
+            "portalRunId": "20260312abcd1234",  # pragma: allowlist secret
+            "workflow": {"name": "bssh-to-aws-s3"},
+            "payload": {"data": {"inputs": {"instrumentRunId": "231116_A01052"}}},
+        }
+    )
+    assert event.instrument_run_id == "231116_A01052"
+
+
+def test_instrument_run_id_absent():
+    event = WorkflowRunStateChange.model_validate(
+        {
+            "portalRunId": "20260312abcd1234",  # pragma: allowlist secret
+            "workflow": {"name": "x"},
+        }
+    )
+    assert event.instrument_run_id is None
+
+
+def test_instrument_run_id_in_tags_is_not_used():
+    event = WorkflowRunStateChange.model_validate(
+        {
+            "portalRunId": "20260312abcd1234",  # pragma: allowlist secret
+            "workflow": {"name": "bssh-to-aws-s3"},
+            "payload": {"data": {"tags": {"instrumentRunId": "231116_A01052"}}},
+        }
+    )
+    assert event.instrument_run_id is None

@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from nemo.config import ConfigError, load_config
@@ -6,15 +8,14 @@ from nemo.config import ConfigError, load_config
 def test_loads_config_and_normalises_prefixes(run_env):
     config = load_config()
     assert config.nemoVersion == "0.0.1-test"
-    assert config.inputPrefix == "in/prefix"
+    assert config.inputBucket == "test-input-bucket"
+    assert config.workflows == {"test-workflow": "in/prefix"}
     assert config.outputPrefix == "v0.0.1-test"
-    assert config.workflows == ["test-workflow"]
 
 
-@pytest.mark.parametrize("name", ["S3_INPUT_PREFIX", "S3_OUTPUT_PREFIX"])
 @pytest.mark.parametrize("value", ["", "/", " "])
-def test_empty_prefix_fails(run_env, monkeypatch, name, value):
-    monkeypatch.setenv(name, value)
+def test_empty_output_prefix_fails(run_env, monkeypatch, value):
+    monkeypatch.setenv("S3_OUTPUT_PREFIX", value)
     with pytest.raises(ConfigError):
         load_config()
 
@@ -32,8 +33,15 @@ def test_missing_version_fails(run_env, monkeypatch):
         load_config()
 
 
-def test_workflows_must_be_a_non_empty_list(run_env, monkeypatch):
-    for value in ("[]", '{"w": {}}'):
+@pytest.mark.parametrize("prefix", ["", "/"])
+def test_empty_workflow_prefix_fails(run_env, monkeypatch, prefix):
+    monkeypatch.setenv("NEMO_WORKFLOWS", json.dumps({"w": prefix}))
+    with pytest.raises(ConfigError):
+        load_config()
+
+
+def test_workflows_must_be_a_non_empty_map(run_env, monkeypatch):
+    for value in ("{}", "[]", '["w"]', '{"w": {}}'):
         monkeypatch.setenv("NEMO_WORKFLOWS", value)
         with pytest.raises(ConfigError):
             load_config()

@@ -25,10 +25,10 @@ into parquet tables, with no manual step.
 It uses two tools from the [nemo](https://github.com/tidywf/nemo) family. Which one runs depends
 on the workflow name:
 
-| Tool                                               | Workflows                                                                             |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| [tidydragen](https://github.com/tidywf/tidydragen) | `bclconvert-interop-qc`, `dragen-tso500-ctdna`, `dragen-wgts-dna`, `dragen-wgts-rna`  |
-| [tidywigits](https://github.com/tidywf/tidywigits) | `oncoanalyser-wgts-dna-rna`, `oncoanalyser-wgts-dna`, `oncoanalyser-wgts-rna`, `sash` |
+| Tool                                               | Workflows                                                                                              |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| [tidydragen](https://github.com/tidywf/tidydragen) | `bssh-to-aws-s3`, `bclconvert-interop-qc`, `dragen-tso500-ctdna`, `dragen-wgts-dna`, `dragen-wgts-rna` |
+| [tidywigits](https://github.com/tidywf/tidywigits) | `oncoanalyser-wgts-dna-rna`, `oncoanalyser-wgts-dna`, `oncoanalyser-wgts-rna`, `sash`                  |
 
 The service has no API and no database. It is purely event-driven and stateless: an event comes
 in, a Lambda runs, files are written to S3 and another event goes out.
@@ -76,7 +76,7 @@ programs that a plain Python Lambda could not run. `app/Dockerfile` adds the Pyt
 the AWS CLI on top.
 
 **IAM role.** What a Lambda is allowed to do. Each tool has its own role with the narrowest
-possible access: read only its own workflows' input folders, write only under its own output
+possible access: read only its own workflows' input prefixes, write only under its own output
 prefix, and no delete.
 
 **CDK and stacks.** The infrastructure is written in TypeScript with AWS CDK, which generates
@@ -110,23 +110,27 @@ suppression needs a specific reason.
 
 | I want to…                     | Change                                                                                                                 |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Use a new tool image version   | `defaultVersion` of the tool in `TOOLS` in `config.ts` (or `toolVersions` for one stage)                               |
-| Handle a new workflow          | Add its name to one tool's `workflows` list in `config.ts`                                                             |
+| Use a new tool image version   | `version` of the tool in `TOOLS` in `config.ts` (or `toolVersions` for one stage)                                      |
+| Handle a new workflow          | Add a line to `getWorkflowConfig` in `config.ts`: its tool and input prefix                                            |
 | Change a bucket or prefix      | `STAGE_CONFIG[stage]` in `config.ts`                                                                                   |
 | Bump the output layout version | The prefix in `TOOL_OUTPUT_PREFIXES` in `config.ts`, for example `tidydragen/v2`                                       |
 | Change memory or `/tmp` size   | `DEFAULT_MEMORY_MB`, `DEFAULT_EPHEMERAL_STORAGE_MB` in `constants.ts`, or `memoryMb` and `ephemeralStorageMb` per tool |
 | Change what a run does         | `app/nemo/runner.py` and `app/nemo/lambdas/handler.py`                                                                 |
 
-A tool image version change needs only a config edit and a redeploy. A workflow name must belong
-to one tool only, and the stack refuses to deploy otherwise.
+A tool image version change needs only a config edit and a redeploy. A workflow has one tool only,
+because `getWorkflowConfig` keys by workflow name.
 
 ## 6. The S3 layout
 
 Input, read from the input bucket:
 
 ```text
-<inputPrefix>/<workflow name>/<portalRunId>/
+<workflow prefix>/<portalRunId>/
 ```
+
+The workflow prefix is set per workflow in `getWorkflowConfig` in `config.ts`. `bssh-to-aws-s3` is the
+exception. It is read from `<workflow prefix>/<instrumentRunId>/<portalRunId>/`, where `instrumentRunId` comes from
+`payload.data.inputs.instrumentRunId` of the event.
 
 Output, written to the output bucket. The prefix is the tool name plus the layout version:
 

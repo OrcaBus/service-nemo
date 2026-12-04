@@ -22,13 +22,12 @@ def run_env(monkeypatch):
     monkeypatch.setenv("NEMO_TOOL", "tidydragen")
     monkeypatch.setenv("NEMO_VERSION", "0.0.1-test")
     monkeypatch.setenv("S3_INPUT_BUCKET", "test-input-bucket")
-    monkeypatch.setenv("S3_INPUT_PREFIX", "in/prefix/")
     monkeypatch.setenv("S3_OUTPUT_BUCKET", "test-output-bucket")
     monkeypatch.setenv("S3_OUTPUT_PREFIX", "v0.0.1-test")
     monkeypatch.setenv("EVENT_BUS_NAME", "OrcaBusMain")
     monkeypatch.setenv(
         "NEMO_WORKFLOWS",
-        json.dumps([WORKFLOW_NAME]),
+        json.dumps({WORKFLOW_NAME: "in/prefix/"}),
     )
 
 

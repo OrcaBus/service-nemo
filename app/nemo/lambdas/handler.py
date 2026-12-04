@@ -84,6 +84,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             workflow_name=wrsc.workflow.name,
             config=config,
             remaining_ms=_remaining_ms(context),
+            instrument_run_id=wrsc.instrument_run_id,
         )
     except Exception as exc:
         _log("nemo run failed", status=FAILED, **log_fields)

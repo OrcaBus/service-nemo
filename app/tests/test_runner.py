@@ -12,11 +12,10 @@ from nemo.runner import RunnerError, build_uris, run_nemo
 CONFIG = RunConfig(
     tool="tidydragen",
     nemoVersion="0.0.1-test",
-    inputBucket="in-bucket",
-    inputPrefix="in/prefix",
     outputBucket="out-bucket",
     outputPrefix="v0.0.1-test",
-    workflows=["wf-a"],
+    inputBucket="in-bucket",
+    workflows={"wf-a": "in/prefix/wf-a", "bssh-to-aws-s3": "root/primary"},
 )
 RUN_ID = "01HZX3Q8E7K9M2N4P6R8T0V2W4"  # pragma: allowlist secret
 
@@ -177,3 +176,21 @@ def test_output_uses_hive_style_date_and_id_partitions():
 def test_unsafe_portal_run_id_rejected(bad):
     with pytest.raises(RunnerError):
         build_uris(bad, "wf-a", RUN_ID, CONFIG, date(2026, 2, 9))
+
+
+def test_bssh_input_uses_instrument_run_id_and_portal_run_id():
+    input_uri, _ = build_uris(
+        "run-a", "bssh-to-aws-s3", RUN_ID, CONFIG, date(2026, 2, 9), "231116_A01052"
+    )
+    assert input_uri == "s3://in-bucket/root/primary/231116_A01052/run-a/"
+
+
+@pytest.mark.parametrize("bad", [None, "", "a/b", ".."])
+def test_bssh_requires_safe_instrument_run_id(bad):
+    with pytest.raises(RunnerError):
+        build_uris("run-a", "bssh-to-aws-s3", RUN_ID, CONFIG, date(2026, 2, 9), bad)
+
+
+def test_unconfigured_workflow_rejected():
+    with pytest.raises(RunnerError):
+        build_uris("run-a", "other", RUN_ID, CONFIG, date(2026, 2, 9))

@@ -9,7 +9,7 @@ app/schemas/NemoRunStateChange.schema.json
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -35,7 +35,7 @@ class Workflow(BaseModel):
 
 class WorkflowRunStateChange(BaseModel):
     """
-    The detail of a workflow run event. Only portalRunId and workflow.name are used.
+    The detail of a workflow run event. Only portalRunId, workflow.name and the instrument run ID in the payload are used.
 
     The EventBridge rule passes only `$.detail` to the Lambda, so an automatic run and a manual
     invoke share this one shape. Everything else is ignored. The rule filters on status, so
@@ -46,6 +46,18 @@ class WorkflowRunStateChange(BaseModel):
 
     portalRunId: str
     workflow: Workflow
+    payload: dict[str, Any] | None = None
+
+    @property
+    def instrument_run_id(self) -> str | None:
+        """
+        Instrument run ID from `payload.data.inputs.instrumentRunId`. Only the bssh-to-aws-s3
+        input path needs it.
+        """
+        data = (self.payload or {}).get("data")
+        inputs = data.get("inputs") if isinstance(data, dict) else None
+        value = inputs.get("instrumentRunId") if isinstance(inputs, dict) else None
+        return value if isinstance(value, str) and value else None
 
     @field_validator("portalRunId")
     @classmethod

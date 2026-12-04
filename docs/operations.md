@@ -5,17 +5,17 @@
 A matching `WorkflowRunStateChange` event (status `SUCCEEDED`, workflow name in the stage config)
 starts one invocation of the Lambda for that workflow's tool. The workflow name decides the tool:
 
-| Tool         | Workflows                                                                             |
-| ------------ | ------------------------------------------------------------------------------------- |
-| `tidydragen` | `bclconvert-interop-qc`, `dragen-tso500-ctdna`, `dragen-wgts-dna`, `dragen-wgts-rna`  |
-| `tidywigits` | `oncoanalyser-wgts-dna-rna`, `oncoanalyser-wgts-dna`, `oncoanalyser-wgts-rna`, `sash` |
+| Tool         | Workflows                                                                                              |
+| ------------ | ------------------------------------------------------------------------------------------------------ |
+| `tidydragen` | `bssh-to-aws-s3`, `bclconvert-interop-qc`, `dragen-tso500-ctdna`, `dragen-wgts-dna`, `dragen-wgts-rna` |
+| `tidywigits` | `oncoanalyser-wgts-dna-rna`, `oncoanalyser-wgts-dna`, `oncoanalyser-wgts-rna`, `sash`                  |
 
 The Lambda runs `<tool>.R s3sync`, `<tool>.R tidy` and `aws s3 sync`, then emits one
 `NemoRunStateChange` event whose `tool` field names the tool.
 
 ## Change a tool version
 
-1. Edit `defaultVersion` of the tool in `TOOLS` in `infrastructure/stage/config.ts` (a tag of
+1. Edit `version` of the tool in `TOOLS` in `infrastructure/stage/config.ts` (a tag of
    `ghcr.io/tidywf/tidydragen` or `ghcr.io/tidywf/tidywigits`). To change one stage only, set
    `toolVersions` for that stage in `STAGE_CONFIG`.
 2. Merge. The pipeline rebuilds the wrapper image with that tag and redeploys.
@@ -28,20 +28,21 @@ version. Nemo output schemas can change between versions, so pin and upgrade del
 
 Edit `infrastructure/stage/config.ts`:
 
-- `STAGE_CONFIG[stage].input`: bucket and key prefix for inputs, read from
-  `<prefix>/<OrcaBus workflow name>/<portalRunId>/`. Both tools share it.
-- `TOOLS[].workflows`: the OrcaBus workflow names each tool handles.
-  A workflow name must belong to one tool only (the stack refuses to deploy otherwise).
+- `STAGE_CONFIG[stage].input`: the bucket inputs are read from. Both tools share it.
+- `getWorkflowConfig(stage)`: for every OrcaBus workflow, the tool that handles it and the key prefix
+  its inputs are read from, `<prefix>/<portalRunId>/`. `bssh-to-aws-s3` is read from
+  `<prefix>/<instrumentRunId>/<portalRunId>/`. This is the only place a workflow is assigned to a
+  tool, and a workflow has one tool only. Add a workflow here with one new line.
 
 Outputs go to `s3://<output bucket>/<output prefix>/output_date=<YYYY-MM-DD>/output_id=<outputId>/` (Hive-style
 partitions, date is the UTC start date of the run). `STAGE_CONFIG[stage].output` holds the bucket and
 the output prefix per tool: the tool name followed by the layout (schema) version, `tidydragen/v1` and
-`tidywigits/v1`. Each Lambda can write only under its own prefix, and the stack refuses to deploy
+`tidywigits/v1`. Each Lambda can write only under its own prefix, and the config tests fail on
 empty or overlapping prefixes. The version part does not follow the image version: bump it only when
 the output layout or table schemas change in a breaking way, and leave it alone for patch releases.
 The EventBridge rule and the IAM
-permissions are generated from the same config, per tool: each Lambda can read only the input folders
-of its own workflows.
+permissions are generated from the same config, per tool: each Lambda can read only under the base
+input prefix.
 
 ## Buckets in another account
 
@@ -60,7 +61,7 @@ name the role ARN as the `Principal`: if the role is ever deleted and recreated,
 the old role's internal ID and the policy silently stops working. The condition form keeps
 working because the role name is fixed.
 
-Input bucket policy statement (one per tool, listing only that tool's workflows):
+Input bucket policy statement (one per tool, with one `Resource` entry for each of that tool's workflow prefixes):
 
 ```json
 {
@@ -68,12 +69,7 @@ Input bucket policy statement (one per tool, listing only that tool's workflows)
   "Effect": "Allow",
   "Principal": { "AWS": "arn:aws:iam::<lambda account id>:root" },
   "Action": "s3:GetObject",
-  "Resource": [
-    "arn:aws:s3:::<input bucket>/<inputPrefix>/bclconvert-interop-qc/*",
-    "arn:aws:s3:::<input bucket>/<inputPrefix>/dragen-wgts-dna/*",
-    "arn:aws:s3:::<input bucket>/<inputPrefix>/dragen-wgts-rna/*",
-    "arn:aws:s3:::<input bucket>/<inputPrefix>/dragen-tso500-ctdna/*"
-  ],
+  "Resource": ["arn:aws:s3:::<input bucket>/<workflow prefix>/*"],
   "Condition": {
     "ArnEquals": { "aws:PrincipalArn": "arn:aws:iam::<lambda account id>:role/nemo-tidydragen" }
   }
@@ -81,8 +77,8 @@ Input bucket policy statement (one per tool, listing only that tool's workflows)
 ```
 
 Add a matching `s3:ListBucket` statement on `arn:aws:s3:::<input bucket>` with
-`"StringLike": { "s3:prefix": ["<inputPrefix>/dragen-wgts-dna/*", ...] }` next to the same
-`ArnEquals` condition. Repeat for `nemo-tidywigits` with its own workflows.
+`"StringLike": { "s3:prefix": ["<workflow prefix>/*"] }` next to the same
+`ArnEquals` condition. Repeat for `nemo-tidywigits`.
 
 Output bucket policy: the same shape with `s3:PutObject` on
 `arn:aws:s3:::<output bucket>/<output prefix>/*` and `s3:ListBucket` with the `s3:prefix`
@@ -115,7 +111,7 @@ aws lambda invoke --function-name <tool Lambda name> \
 ```
 
 A manual run behaves like an automatic one: new output ID, output replaced,
-completion event emitted. The workflow name must be one of that tool's workflows in `TOOLS`.
+completion event emitted. The workflow name must be one of that tool's workflows in `getWorkflowConfig`.
 
 Do not put a fake `WorkflowRunStateChange` on the event bus to re-run. Other services consume
 that event too.

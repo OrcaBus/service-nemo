@@ -52,11 +52,12 @@ export interface ToolConfig {
   version: string;
 
   /**
-   * OrcaBus workflow names this tool processes. They decide which
-   * `WorkflowRunStateChange` events invoke the function and which input folders it may read.
-   * A workflow name must belong to one tool only.
+   * OrcaBus workflows this tool processes, keyed by workflow name, with the key prefix under
+   * the input bucket that its run inputs are read from. The names decide which
+   * `WorkflowRunStateChange` events invoke the function and the prefixes are the only places
+   * it may read. Must not be empty. A workflow name must belong to one tool only.
    */
-  workflows: string[];
+  workflows: Record<string, string>;
 
   /** Lambda memory in MB. Defaults to the stack `memoryMb`. */
   memoryMb?: number;
@@ -76,22 +77,12 @@ export interface NemoStackProps extends StackProps {
   /** Name of the bucket that receives tool outputs. Write only. */
   outputBucket: string;
 
-  /**
-   * Key prefix under the input bucket. Run inputs are read from
-   * `<inputPrefix>/<OrcaBus workflow name>/<portalRunId>/`.
-   * Must not be empty, because it bounds the functions' read access.
-   */
-  inputPrefix: string;
-
   /** Lambda memory in MB for every tool. Defaults to `DEFAULT_MEMORY_MB`. */
   memoryMb?: number;
 
   /** Lambda ephemeral storage in MB for every tool. Defaults to `DEFAULT_EPHEMERAL_STORAGE_MB`. */
   ephemeralStorageMb?: number;
 }
-
-/** Trims leading and trailing slashes so prefixes can be joined with a single `/`. */
-const stripSlashes = (value: string): string => value.replace(/^\/+|\/+$/g, '');
 
 /**
  * Runs the tidy tool for a workflow when its run succeeds.
@@ -105,59 +96,14 @@ export class NemoStack extends Stack {
   constructor(scope: Construct, id: string, props: NemoStackProps) {
     super(scope, id, props);
 
-    // Reject empty prefixes. They would not fail at deploy time but would widen S3 access
-    // to the whole bucket.
-    const inputPrefix = stripSlashes(props.inputPrefix);
-    if (!inputPrefix) {
-      throw new Error('inputPrefix must not be empty');
-    }
-    if (props.tools.length === 0) {
-      throw new Error('tools must not be empty');
-    }
-    for (const tool of props.tools) {
-      // An empty list would make an invalid, match-nothing rule pattern
-      if (tool.workflows.length === 0) {
-        throw new Error(`${tool.name} must have at least one workflow`);
-      }
-    }
-    // Each tool writes only under its own output prefix, so its role can be limited to it.
-    // Overlapping prefixes (for example a typo pointing at another tool) would defeat that.
-    const outputPrefixes = new Map<string, string>();
-    for (const tool of props.tools) {
-      const prefix = stripSlashes(tool.outputPrefix);
-      if (!prefix) {
-        throw new Error(`${tool.name} outputPrefix must not be empty`);
-      }
-      for (const [other, otherPrefix] of outputPrefixes) {
-        if (
-          prefix === otherPrefix ||
-          prefix.startsWith(`${otherPrefix}/`) ||
-          otherPrefix.startsWith(`${prefix}/`)
-        ) {
-          throw new Error(`outputPrefix of ${tool.name} overlaps the one of ${other}`);
-        }
-      }
-      outputPrefixes.set(tool.name, prefix);
-    }
-    // A workflow in two tools would run both of them for one event
-    const owner = new Map<string, string>();
-    for (const tool of props.tools) {
-      for (const workflowName of tool.workflows) {
-        const other = owner.get(workflowName);
-        if (other) {
-          throw new Error(`workflow ${workflowName} is mapped to both ${other} and ${tool.name}`);
-        }
-        owner.set(workflowName, tool.name);
-      }
-    }
-
     const mainBus = EventBus.fromEventBusName(this, 'OrcaBusMain', EVENT_BUS_NAME);
     const inputBucket = props.inputBucket;
     const outputBucket = props.outputBucket;
 
     for (const tool of props.tools) {
-      const workflowNames = tool.workflows;
-      const toolOutputPrefix = outputPrefixes.get(tool.name) as string;
+      const workflowPrefixes = tool.workflows;
+      const workflowNames = Object.keys(workflowPrefixes);
+      const toolOutputPrefix = tool.outputPrefix;
 
       // Explicit role name, so the ARN survives the stack being recreated. Buckets in other
       // accounts allow this role by name (see docs/operations.md). Role names are unique per
@@ -191,10 +137,9 @@ export class NemoStack extends Stack {
           NEMO_TOOL: tool.name,
           NEMO_VERSION: tool.version,
           S3_INPUT_BUCKET: inputBucket,
-          S3_INPUT_PREFIX: inputPrefix,
           S3_OUTPUT_BUCKET: outputBucket,
           S3_OUTPUT_PREFIX: toolOutputPrefix,
-          NEMO_WORKFLOWS: JSON.stringify(workflowNames),
+          NEMO_WORKFLOWS: JSON.stringify(workflowPrefixes),
         },
       });
 
@@ -208,10 +153,9 @@ export class NemoStack extends Stack {
         description: `Execution role of the ${tool.name} Lambda. Allow it in the input bucket policy (read) and the output bucket policy (write) of any other account.`,
       });
 
-      // Least privilege: read only the input folders of this tool's workflows, write only
-      // the output prefix. Outputs are never overwritten or deleted.
-      for (const workflowName of workflowNames) {
-        const workflowPrefix = `${inputPrefix}/${workflowName}`;
+      // Least privilege: read only the input prefixes of this tool's workflows, write only the
+      // output prefix. Outputs are never overwritten or deleted.
+      for (const workflowPrefix of Object.values(workflowPrefixes)) {
         fn.addToRolePolicy(
           new PolicyStatement({
             effect: Effect.ALLOW,

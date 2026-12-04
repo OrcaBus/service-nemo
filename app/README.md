@@ -41,8 +41,8 @@ Set by the CDK stack on each Lambda. All are required.
 | ------------------ | ---------------------------------------------------------------------------- |
 | `NEMO_TOOL`        | `tidydragen` or `tidywigits`. The Lambda runs `<tool>.R`                     |
 | `NEMO_VERSION`     | Tool image version. Recorded in logs and events                              |
-| `NEMO_WORKFLOWS`   | JSON list of the OrcaBus workflow names this tool handles                    |
-| `S3_INPUT_BUCKET`, `S3_INPUT_PREFIX` | Where inputs are read: `<prefix>/<workflow name>/<portalRunId>/` |
+| `NEMO_WORKFLOWS` | JSON map of each OrcaBus workflow name this tool handles to its input key prefix. Inputs are read from `<prefix>/<portalRunId>/`, and `bssh-to-aws-s3` from `<prefix>/<instrumentRunId>/<portalRunId>/` |
+| `S3_INPUT_BUCKET` | Bucket inputs are read from |
 | `S3_OUTPUT_BUCKET`, `S3_OUTPUT_PREFIX` | Where outputs go: `<prefix>/output_date=<date>/output_id=<outputId>/`. The prefix is the tool name plus the layout version, for example `tidydragen/v1` |
 | `EVENT_BUS_NAME`   | Event bus for `NemoRunStateChange`. Defaults to `OrcaBusMain`                |
 

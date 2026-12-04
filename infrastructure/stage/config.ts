@@ -9,51 +9,52 @@ import { NemoStackProps, ToolConfig } from './deployment-stack';
 /** Tool names. Each has its own Lambda and output prefix. */
 type ToolName = 'tidydragen' | 'tidywigits';
 
-type ToolDefinition = Omit<ToolConfig, 'version' | 'outputPrefix' | 'name'> & {
+type ToolDefinition = Omit<ToolConfig, 'outputPrefix' | 'name' | 'workflows'> & {
   name: ToolName;
-  /**
-   * Image tag used by every stage that does not override it in `toolVersions`. This is the
-   * tool image version, for example the tidydragen release. Change it and redeploy to move
-   * those stages. The tag must exist, or the image build fails.
-   */
-  defaultVersion: string;
 };
 
-/**
- * Which tool handles which OrcaBus workflow name. A workflow belongs to one tool only. The
- * names drive the EventBridge rule of that tool and the input folder name.
- */
+/** A tidy tool and the image it runs. Which workflows it handles is set in `getWorkflowConfig`. */
 const TOOLS: ToolDefinition[] = [
   {
     name: 'tidydragen',
     image: 'ghcr.io/tidywf/tidydragen',
-    defaultVersion: '0.1.2',
-    workflows: [
-      'bclconvert-interop-qc',
-      'dragen-tso500-ctdna',
-      'dragen-wgts-dna',
-      'dragen-wgts-rna',
-    ],
+    version: '0.1.2',
   },
   {
     name: 'tidywigits',
     image: 'ghcr.io/tidywf/tidywigits',
-    defaultVersion: '0.2.3',
-    workflows: [
-      'oncoanalyser-wgts-dna-rna',
-      'oncoanalyser-wgts-dna',
-      'oncoanalyser-wgts-rna',
-      'sash',
-    ],
+    version: '0.2.3',
   },
 ];
 
-/** An S3 location: a bucket and a key prefix inside it. */
-interface S3Location {
-  bucket: string;
-  /** Key prefix under the bucket. Slashes at either end are ignored. */
-  prefix: string;
-}
+/**
+ * Which tool handles each OrcaBus workflow, and the key prefix its run inputs are read from.
+ * This is the only place a workflow is assigned to a tool. A workflow belongs to one tool only.
+ * The names drive the EventBridge rule of the tool. The function adds the run folder to the
+ * prefix: `<portalRunId>/`, or `<instrumentRunId>/<portalRunId>/` for `bssh-to-aws-s3`.
+ */
+export const getWorkflowConfig = (
+  stage: StageName
+): Record<string, { tool: ToolName; prefix: string }> => {
+  // Platform pipeline-cache prefix of the stage: byob-icav2/development/, staging/ or production/
+  const root = PIPELINE_CACHE_PREFIX[stage];
+  const analysis = `${root}analysis`;
+
+  return {
+    'bssh-to-aws-s3': { tool: 'tidydragen', prefix: `${root}primary` },
+    'bclconvert-interop-qc': { tool: 'tidydragen', prefix: `${analysis}/bclconvert-interop-qc` },
+    'dragen-tso500-ctdna': { tool: 'tidydragen', prefix: `${analysis}/dragen-tso500-ctdna` },
+    'dragen-wgts-dna': { tool: 'tidydragen', prefix: `${analysis}/dragen-wgts-dna` },
+    'dragen-wgts-rna': { tool: 'tidydragen', prefix: `${analysis}/dragen-wgts-rna` },
+    'oncoanalyser-wgts-dna-rna': {
+      tool: 'tidywigits',
+      prefix: `${analysis}/oncoanalyser-wgts-dna-rna`,
+    },
+    'oncoanalyser-wgts-dna': { tool: 'tidywigits', prefix: `${analysis}/oncoanalyser-wgts-dna` },
+    'oncoanalyser-wgts-rna': { tool: 'tidywigits', prefix: `${analysis}/oncoanalyser-wgts-rna` },
+    sash: { tool: 'tidywigits', prefix: `${analysis}/sash` },
+  };
+};
 
 /** The output bucket and, per tool, the key prefix inside it. */
 interface OutputLocation {
@@ -69,15 +70,12 @@ interface OutputLocation {
 /** Everything that differs between stages. */
 interface StageConfig {
   /**
-   * Image tag per tool name for this stage, overriding the tool's `defaultVersion`. Omit to use
+   * Image tag per tool name for this stage, overriding the tool's `version`. Omit to use
    * the default. Set it to roll a new version out to one stage first, or to pin a stage.
    */
   toolVersions?: Record<string, string>;
-  /**
-   * Where run inputs are read from: `<prefix>/<OrcaBus workflow name>/<portalRunId>/`.
-   * Platform pipeline-cache bucket and prefix for the stage, plus the `analysis` folder.
-   */
-  input: S3Location;
+  /** Bucket the run inputs are read from. The key prefix per workflow is set in `getWorkflowConfig`. */
+  input: { bucket: string };
   /**
    * Where results are written: `<prefix>/output_date=<YYYY-MM-DD>/output_id=<outputId>/`,
    * with the prefix per tool.
@@ -95,7 +93,6 @@ const STAGE_CONFIG: Record<StageName, StageConfig> = {
   BETA: {
     input: {
       bucket: PIPELINE_CACHE_BUCKET.BETA,
-      prefix: `${PIPELINE_CACHE_PREFIX.BETA}analysis`,
     },
     output: {
       bucket: 'derived-secondary-data-dev-503977275616-ap-southeast-2',
@@ -105,7 +102,6 @@ const STAGE_CONFIG: Record<StageName, StageConfig> = {
   GAMMA: {
     input: {
       bucket: PIPELINE_CACHE_BUCKET.GAMMA,
-      prefix: `${PIPELINE_CACHE_PREFIX.GAMMA}analysis`,
     },
     output: {
       bucket: 'derived-secondary-data-dev-503977275616-ap-southeast-2',
@@ -115,7 +111,6 @@ const STAGE_CONFIG: Record<StageName, StageConfig> = {
   PROD: {
     input: {
       bucket: PIPELINE_CACHE_BUCKET.PROD,
-      prefix: `${PIPELINE_CACHE_PREFIX.PROD}analysis`,
     },
     output: {
       bucket: 'derived-secondary-data-prod-503977275616-ap-southeast-2',
@@ -126,14 +121,20 @@ const STAGE_CONFIG: Record<StageName, StageConfig> = {
 
 export const getStackProps = (stage: StageName): NemoStackProps => {
   const { toolVersions, input, output } = STAGE_CONFIG[stage];
+  const workflowConfig = getWorkflowConfig(stage);
   return {
-    tools: TOOLS.map(({ defaultVersion, ...tool }) => ({
+    tools: TOOLS.map((tool) => ({
       ...tool,
-      version: toolVersions?.[tool.name] ?? defaultVersion,
+      version: toolVersions?.[tool.name] ?? tool.version,
       outputPrefix: output.prefixes[tool.name],
+      // The workflows of this tool with their input prefixes
+      workflows: Object.fromEntries(
+        Object.entries(workflowConfig)
+          .filter(([, w]) => w.tool === tool.name)
+          .map(([name, w]) => [name, w.prefix])
+      ),
     })),
     inputBucket: input.bucket,
-    inputPrefix: input.prefix,
     outputBucket: output.bucket,
   };
 };

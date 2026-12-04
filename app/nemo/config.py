@@ -16,26 +16,35 @@ class ConfigError(RuntimeError):
 
 class RunConfig(BaseModel):
     """
-    Input folder:  s3://<inputBucket>/<inputPrefix>/<OrcaBus workflow name>/<portalRunId>/
+    Input folder:  s3://<inputBucket>/<workflow prefix>/<portalRunId>/
+                   bssh-to-aws-s3 instead: <workflow prefix>/<instrumentRunId>/<portalRunId>/
     Output folder: s3://<outputBucket>/<outputPrefix>/output_date=<YYYY-MM-DD>/output_id=<outputId>/
-    One Lambda runs one tool image. `workflows` holds the OrcaBus workflow names it handles.
+    One Lambda runs one tool image. `workflows` maps each OrcaBus workflow name it handles
+    to the key prefix its run inputs are read from.
     """
 
     tool: Tool
     nemoVersion: str = Field(min_length=1)
     inputBucket: str = Field(min_length=1)
-    inputPrefix: str
     outputBucket: str = Field(min_length=1)
     outputPrefix: str
-    workflows: list[str] = Field(min_length=1)
+    workflows: dict[str, str] = Field(min_length=1)
 
-    @field_validator("inputPrefix", "outputPrefix")
+    @field_validator("outputPrefix")
     @classmethod
     def strip_slashes_and_require_value(cls, value: str) -> str:
         value = value.strip("/")
         if not value:
             raise ValueError("prefix must not be empty")
         return value
+
+    @field_validator("workflows")
+    @classmethod
+    def strip_workflow_prefixes(cls, value: dict[str, str]) -> dict[str, str]:
+        stripped = {name: prefix.strip("/") for name, prefix in value.items()}
+        if not all(stripped.values()):
+            raise ValueError("workflow prefix must not be empty")
+        return stripped
 
 
 def _require(name: str) -> str:
@@ -46,7 +55,7 @@ def _require(name: str) -> str:
 
 
 def load_config() -> RunConfig:
-    """Build RunConfig from NEMO_TOOL, NEMO_VERSION, S3_{INPUT,OUTPUT}_{BUCKET,PREFIX}, NEMO_WORKFLOWS."""
+    """Build RunConfig from NEMO_TOOL, NEMO_VERSION, S3_{INPUT,OUTPUT}_BUCKET, S3_OUTPUT_PREFIX, NEMO_WORKFLOWS."""
     raw_workflows = _require("NEMO_WORKFLOWS")
     try:
         workflows = json.loads(raw_workflows)
@@ -58,7 +67,6 @@ def load_config() -> RunConfig:
             tool=_require("NEMO_TOOL"),
             nemoVersion=_require("NEMO_VERSION"),
             inputBucket=_require("S3_INPUT_BUCKET"),
-            inputPrefix=_require("S3_INPUT_PREFIX"),
             outputBucket=_require("S3_OUTPUT_BUCKET"),
             outputPrefix=_require("S3_OUTPUT_PREFIX"),
             workflows=workflows,

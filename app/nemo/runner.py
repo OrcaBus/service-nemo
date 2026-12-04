@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 # The Lambda root logger defaults to WARNING, which would hide the INFO logs below
 logger.setLevel(logging.INFO)
 
+# bssh-to-aws-s3 inputs sit one level deeper: <workflow prefix>/<instrumentRunId>/<portalRunId>/
+BSSH_WORKFLOW_NAME = "bssh-to-aws-s3"
+
 # Time kept free before the Lambda limit so the handler can still emit its failure event.
 SAFETY_MARGIN_SECONDS = 60
 
@@ -54,17 +57,31 @@ def build_uris(
     output_id: str,
     config: RunConfig,
     output_date: date,
+    instrument_run_id: str | None = None,
 ) -> tuple[str, str]:
     """
     Input and output folders for one run, built only from config, the run IDs and the run date.
 
-    Input:  s3://<bucket>/<inputPrefix>/<workflow name>/<portalRunId>/
+    Input:  s3://<bucket>/<workflow prefix>/<portalRunId>/
+            bssh-to-aws-s3 only: s3://<bucket>/<workflow prefix>/<instrumentRunId>/<portalRunId>/
     Output: s3://<bucket>/<outputPrefix>/output_date=<YYYY-MM-DD>/output_id=<outputId>/
     The output uses Hive-style partitions, so Athena and DuckDB can filter on both columns.
     """
     if not portal_run_id or "/" in portal_run_id or ".." in portal_run_id:
         raise RunnerError("invalid portal run id")
-    input_uri = f"s3://{config.inputBucket}/{config.inputPrefix}/{workflow_name}/{portal_run_id}/"
+    prefix = config.workflows.get(workflow_name)
+    if prefix is None:
+        raise RunnerError("workflow is not configured for this tool")
+    folder = f"{prefix}/{portal_run_id}"
+    if workflow_name == BSSH_WORKFLOW_NAME:
+        if (
+            not instrument_run_id
+            or "/" in instrument_run_id
+            or ".." in instrument_run_id
+        ):
+            raise RunnerError("missing or invalid instrument run id")
+        folder = f"{prefix}/{instrument_run_id}/{portal_run_id}"
+    input_uri = f"s3://{config.inputBucket}/{folder}/"
     output_uri = (
         f"s3://{config.outputBucket}/{config.outputPrefix}"
         f"/output_date={output_date.isoformat()}/output_id={output_id}/"
@@ -111,6 +128,7 @@ def run_nemo(
     config: RunConfig,
     remaining_ms: Callable[[], int],
     tmp_root: str = "/tmp",
+    instrument_run_id: str | None = None,
 ) -> RunResult:
     """
     Sync inputs from S3, run `<tool>.R tidy`, and upload to a new output folder named by the
@@ -122,7 +140,12 @@ def run_nemo(
     executable = f"{config.tool}.R"
     started_at = datetime.now(tz=UTC)
     input_uri, output_uri = build_uris(
-        portal_run_id, workflow_name, output_id, config, started_at.date()
+        portal_run_id,
+        workflow_name,
+        output_id,
+        config,
+        started_at.date(),
+        instrument_run_id,
     )
 
     _log(
