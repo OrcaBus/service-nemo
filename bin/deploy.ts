@@ -3,7 +3,6 @@ import 'source-map-support/register';
 import * as cdk from 'aws-cdk-lib';
 import { AwsSolutionsChecks } from 'cdk-nag';
 import { StatelessStack } from '../infrastructure/toolchain/stateless-stack';
-import { StatefulStack } from '../infrastructure/toolchain/stateful-stack';
 import { TOOLCHAIN_ENVIRONMENT } from '@orcabus/platform-cdk-constructs/deployment-stack-pipeline';
 const app = new cdk.App();
 cdk.Validations.of(app).addPlugins(new AwsSolutionsChecks(app));
@@ -14,17 +13,9 @@ if (!deployMode) {
 }
 
 if (deployMode === 'stateless') {
-  new StatelessStack(app, 'OrcaBusStatelessHelloWorldStack', {
+  new StatelessStack(app, 'OrcaBusStatelessNemoStack', {
     env: TOOLCHAIN_ENVIRONMENT,
   });
-} else if (deployMode === 'stateful') {
-  new StatefulStack(
-    app,
-    /* TODO: Replace with string. Example: */ 'OrcaBusStateful{ServiceName}Stack',
-    {
-      env: TOOLCHAIN_ENVIRONMENT,
-    }
-  );
 } else {
   throw new Error("Invalid 'deployMode` set in the context");
 }

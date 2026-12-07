@@ -1,28 +1,50 @@
+import json
+from pathlib import Path
+
 import pytest
+
+SCHEMA_PATH = (
+    Path(__file__).resolve().parents[1] / "schemas/NemoRunStateChange.schema.json"
+)
+
+WORKFLOW_NAME = "test-workflow"
+PORTAL_RUN_ID = "20260312abcd1234"  # pragma: allowlist secret
+
+
+@pytest.fixture
+def contract_schema():
+    return json.loads(SCHEMA_PATH.read_text())
+
+
+@pytest.fixture
+def run_env(monkeypatch):
+    """Lambda environment with one mapped workflow and synthetic bucket names."""
+    monkeypatch.setenv("NEMO_TOOL", "tidydragen")
+    monkeypatch.setenv("NEMO_VERSION", "0.0.1-test")
+    monkeypatch.setenv("S3_INPUT_BUCKET", "test-input-bucket")
+    monkeypatch.setenv("S3_OUTPUT_BUCKET", "test-output-bucket")
+    monkeypatch.setenv("S3_OUTPUT_PREFIX", "v0.0.1-test")
+    monkeypatch.setenv("EVENT_BUS_NAME", "OrcaBusMain")
+    monkeypatch.setenv(
+        "NEMO_WORKFLOWS",
+        json.dumps({WORKFLOW_NAME: "in/prefix/"}),
+    )
 
 
 @pytest.fixture
 def sample_wrsc_event():
-    """A complete EventBridge WorkflowRunStateChange event as delivered by the rule."""
+    """The WorkflowRunStateChange detail as the rule delivers it ($.detail only)."""
     return {
-        "id": "abc-123",
-        "source": "orcabus.workflowmanager",
-        "detail-type": "WorkflowRunStateChange",
-        "time": "2026-03-12T00:00:00Z",
-        "account": "123456789012",
-        "region": "ap-southeast-2",
-        "detail": {
-            "id": "wfr-001",
+        "id": "wfr-001",
+        "version": "1.0.0",
+        "timestamp": "2026-03-12T00:00:00Z",
+        "orcabusId": "orcabus.workflowrun.001",
+        "portalRunId": PORTAL_RUN_ID,
+        "workflowRunName": "test-run",
+        "workflow": {
+            "orcabusId": "orcabus.workflow.001",
+            "name": WORKFLOW_NAME,
             "version": "1.0.0",
-            "timestamp": "2026-03-12T00:00:00Z",
-            "orcabusId": "orcabus.workflowrun.001",
-            "portalRunId": "20260312abcd1234",  # pragma: allowlist secret
-            "workflowRunName": "hello-world-test-run",
-            "workflow": {
-                "orcabusId": "orcabus.workflow.001",
-                "name": "hello-world",
-                "version": "1.0.0",
-            },
-            "status": "SUCCEEDED",
         },
+        "status": "SUCCEEDED",
     }

@@ -1,110 +1,221 @@
-import * as path from 'path';
 import { Construct } from 'constructs';
-import { Architecture } from 'aws-cdk-lib/aws-lambda';
-import { EventBus, IEventBus, Rule } from 'aws-cdk-lib/aws-events';
+import { Architecture, DockerImageCode, DockerImageFunction } from 'aws-cdk-lib/aws-lambda';
+import { EventBus, Rule, RuleTargetInput } from 'aws-cdk-lib/aws-events';
 import { LambdaFunction } from 'aws-cdk-lib/aws-events-targets';
-import { aws_lambda, Duration, Stack, StackProps, Validations } from 'aws-cdk-lib';
-import { PythonFunction, PythonLayerVersion } from '@aws-cdk/aws-lambda-python-alpha';
-import { ManagedPolicy, PolicyStatement, Role, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
+import { Platform } from 'aws-cdk-lib/aws-ecr-assets';
+import { CfnOutput, Duration, Size, Stack, StackProps, Validations } from 'aws-cdk-lib';
+import {
+  Effect,
+  ManagedPolicy,
+  PolicyStatement,
+  Role,
+  ServicePrincipal,
+} from 'aws-cdk-lib/aws-iam';
 import {
   APP_ROOT,
+  DEFAULT_EPHEMERAL_STORAGE_MB,
+  DEFAULT_MEMORY_MB,
+  FUNCTION_TIMEOUT_MINUTES,
   INCOMING_DETAIL_TYPE,
   INCOMING_EVENT_SOURCE,
-  INCOMING_WORKFLOW_NAME,
+  INCOMING_STATUS,
 } from './constants';
+import { EVENT_BUS_NAME } from '@orcabus/platform-cdk-constructs/shared-config/event-bridge';
 
-// Local-only directories under app/ that must not be copied into the bundling container
-const BUNDLING_EXCLUDES = ['.venv', '.pytest_cache', '.ruff_cache', '__pycache__', '.coverage'];
+/**
+ * One tidy tool. Each tool gets its own Lambda, built from the tool's image, and its own
+ * EventBridge rule on the workflow names it handles.
+ */
+export interface ToolConfig {
+  /**
+   * Tool name, for example `tidydragen`. The Lambda runs the `<name>.R` CLI from the image,
+   * and the name is recorded in the `tool` field of every completion event.
+   */
+  name: string;
 
-export interface HelloWorldStackProps extends StackProps {
-  mainBusName: string;
-  stage: string;
+  /** Image repository the Lambda is built from, for example `ghcr.io/tidywf/tidydragen`. */
+  image: string;
+
+  /**
+   * Key prefix under the output bucket for this tool, such as `tidydragen/v1`: the tool name
+   * followed by the output layout (schema) version. Each run writes to
+   * `<outputPrefix>/output_date=<YYYY-MM-DD>/output_id=<outputId>/`. Change the version only
+   * when the output layout changes, not on every image bump. Must not be empty, because it
+   * bounds the function's write access, and must not overlap another tool's prefix.
+   */
+  outputPrefix: string;
+
+  /**
+   * Image tag. Used as the Docker build arg, exposed to the function as `NEMO_VERSION` and
+   * recorded with every run.
+   */
+  version: string;
+
+  /**
+   * OrcaBus workflows this tool processes, keyed by workflow name, with the key prefix under
+   * the input bucket that its run inputs are read from. The names decide which
+   * `WorkflowRunStateChange` events invoke the function and the prefixes are the only places
+   * it may read. Must not be empty. A workflow name must belong to one tool only.
+   */
+  workflows: Record<string, string>;
+
+  /** Lambda memory in MB. Defaults to the stack `memoryMb`. */
+  memoryMb?: number;
+
+  /** Lambda ephemeral storage in MB. Defaults to the stack `ephemeralStorageMb`. */
+  ephemeralStorageMb?: number;
+}
+
+/** Properties of {@link NemoStack}. */
+export interface NemoStackProps extends StackProps {
+  /** Tidy tools to deploy, one Lambda each. */
+  tools: ToolConfig[];
+
+  /** Name of the bucket holding workflow outputs, which are the tool inputs. Read only. */
+  inputBucket: string;
+
+  /** Name of the bucket that receives tool outputs. Write only. */
+  outputBucket: string;
+
+  /** Lambda memory in MB for every tool. Defaults to `DEFAULT_MEMORY_MB`. */
+  memoryMb?: number;
+
+  /** Lambda ephemeral storage in MB for every tool. Defaults to `DEFAULT_EPHEMERAL_STORAGE_MB`. */
+  ephemeralStorageMb?: number;
 }
 
 /**
- * The application stack. Deployment names (class, stack name) come from the service name.
- * TODO: the resources inside are the Hello World example app (Lambda, layer, EventBridge rule,
- * permissions, event names). This is app logic: replace it with what your service needs.
+ * Runs the tidy tool for a workflow when its run succeeds.
+ *
+ * Per tool (tidydragen, tidywigits), an EventBridge rule on the OrcaBus main bus invokes a
+ * container-image Lambda for each succeeded `WorkflowRunStateChange` of one of the tool's
+ * workflows. The function reads the run's outputs from the input bucket, runs the tool,
+ * uploads the results to the output bucket and emits a `NemoRunStateChange` event.
  */
-export class HelloWorldStack extends Stack {
-  private readonly lambdaRuntimePythonVersion: aws_lambda.Runtime = aws_lambda.Runtime.PYTHON_3_12;
-  private readonly mainBus: IEventBus;
-  private readonly lambdaRole: Role;
-  private readonly baseLayer: PythonLayerVersion;
-
-  constructor(scope: Construct, id: string, props: HelloWorldStackProps) {
+export class NemoStack extends Stack {
+  constructor(scope: Construct, id: string, props: NemoStackProps) {
     super(scope, id, props);
 
-    this.mainBus = EventBus.fromEventBusName(this, 'OrcaBusMain', props.mainBusName);
+    const mainBus = EventBus.fromEventBusName(this, 'OrcaBusMain', EVENT_BUS_NAME);
+    const inputBucket = props.inputBucket;
+    const outputBucket = props.outputBucket;
 
-    // Shared Lambda execution role
-    this.lambdaRole = new Role(this, 'LambdaRole', {
-      assumedBy: new ServicePrincipal('lambda.amazonaws.com'),
-      description: 'Lambda execution role for HelloWorld service',
-    });
-    this.lambdaRole.addManagedPolicy(
-      ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaBasicExecutionRole')
-    );
-    Validations.of(this.lambdaRole).acknowledge({
-      id: 'AwsSolutions-IAM4',
-      reason: 'AWSLambdaBasicExecutionRole is required for Lambda CloudWatch logging',
-    });
+    for (const tool of props.tools) {
+      const workflowPrefixes = tool.workflows;
+      const workflowNames = Object.keys(workflowPrefixes);
+      const toolOutputPrefix = tool.outputPrefix;
 
-    // Allow the Lambda to emit events onto the bus
-    this.lambdaRole.addToPolicy(
-      new PolicyStatement({
-        actions: ['events:PutEvents'],
-        resources: [this.mainBus.eventBusArn],
-      })
-    );
+      // Explicit role name, so the ARN survives the stack being recreated. Buckets in other
+      // accounts allow this role by name (see docs/operations.md). Role names are unique per
+      // account, and each stage is its own account.
+      const role = new Role(this, `${tool.name}Role`, {
+        roleName: `nemo-${tool.name}`,
+        description: `Execution role of the ${tool.name} Lambda`,
+        assumedBy: new ServicePrincipal('lambda.amazonaws.com'),
+        managedPolicies: [
+          ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaBasicExecutionRole'),
+        ],
+      });
 
-    // Layer bundles the Python dependencies from requirements.txt
-    this.baseLayer = new PythonLayerVersion(this, 'BaseLayer', {
-      entry: path.join(APP_ROOT),
-      compatibleRuntimes: [this.lambdaRuntimePythonVersion],
-      compatibleArchitectures: [Architecture.ARM_64],
-      description: 'Hello World service dependencies',
-      bundling: { assetExcludes: BUNDLING_EXCLUDES },
-    });
+      const fn = new DockerImageFunction(this, `${tool.name}Function`, {
+        role,
+        description: `Runs ${tool.name} on the outputs of a succeeded workflow run`,
+        code: DockerImageCode.fromImageAsset(APP_ROOT, {
+          platform: Platform.LINUX_ARM64,
+          buildArgs: { TOOL_IMAGE: tool.image, TOOL_VERSION: tool.version },
+        }),
+        architecture: Architecture.ARM_64,
+        timeout: Duration.minutes(FUNCTION_TIMEOUT_MINUTES),
+        memorySize: tool.memoryMb ?? props.memoryMb ?? DEFAULT_MEMORY_MB,
+        ephemeralStorageSize: Size.mebibytes(
+          tool.ephemeralStorageMb ?? props.ephemeralStorageMb ?? DEFAULT_EPHEMERAL_STORAGE_MB
+        ),
+        // A failed run is not retried automatically. Re-run by invoking again or replaying the event.
+        retryAttempts: 0,
+        environment: {
+          EVENT_BUS_NAME: EVENT_BUS_NAME,
+          NEMO_TOOL: tool.name,
+          NEMO_VERSION: tool.version,
+          S3_INPUT_BUCKET: inputBucket,
+          S3_OUTPUT_BUCKET: outputBucket,
+          S3_OUTPUT_PREFIX: toolOutputPrefix,
+          NEMO_WORKFLOWS: JSON.stringify(workflowPrefixes),
+        },
+      });
 
-    this.createHelloWorldFunction(props.mainBusName);
-  }
+      mainBus.grantPutEventsTo(fn);
 
-  private createHelloWorldFunction(mainBusName: string): void {
-    const helloWorldFn = new PythonFunction(this, 'HelloWorldFunction', {
-      entry: path.join(APP_ROOT),
-      runtime: this.lambdaRuntimePythonVersion,
-      architecture: Architecture.ARM_64,
-      index: 'hello_world/lambdas/handler.py',
-      handler: 'lambda_handler',
-      timeout: Duration.seconds(28),
-      memorySize: 512,
-      layers: [this.baseLayer],
-      role: this.lambdaRole,
-      bundling: { assetExcludes: BUNDLING_EXCLUDES },
-      environment: {
-        EVENT_BUS_NAME: mainBusName,
-      },
-    });
-    Validations.of(helloWorldFn).acknowledge({
-      id: 'AwsSolutions-L1',
-      reason: 'Python 3.12 is the current platform standard runtime version',
-    });
+      // The buckets can live in another account. The identity policy below is not enough
+      // there: the bucket policy (and the KMS key policy, for an encrypted bucket) must also
+      // allow this role. Publish the role ARN for that.
+      new CfnOutput(this, `${tool.name}RoleArn`, {
+        value: role.roleArn,
+        description: `Execution role of the ${tool.name} Lambda. Allow it in the input bucket policy (read) and the output bucket policy (write) of any other account.`,
+      });
 
-    // EventBridge rule: route WorkflowRunStateChange events for the hello-world workflow
-    const rule = new Rule(this, 'WorkflowRunStateChangeRule', {
-      eventBus: this.mainBus,
-      eventPattern: {
-        source: [INCOMING_EVENT_SOURCE],
-        detailType: [INCOMING_DETAIL_TYPE],
-        detail: {
-          workflow: {
-            name: [INCOMING_WORKFLOW_NAME],
+      // Least privilege: read only the input prefixes of this tool's workflows, write only the
+      // output prefix. Outputs are never overwritten or deleted.
+      for (const workflowPrefix of Object.values(workflowPrefixes)) {
+        fn.addToRolePolicy(
+          new PolicyStatement({
+            effect: Effect.ALLOW,
+            actions: ['s3:GetObject'],
+            resources: [`arn:aws:s3:::${inputBucket}/${workflowPrefix}/*`],
+          })
+        );
+        fn.addToRolePolicy(
+          new PolicyStatement({
+            effect: Effect.ALLOW,
+            actions: ['s3:ListBucket'],
+            resources: [`arn:aws:s3:::${inputBucket}`],
+            conditions: { StringLike: { 's3:prefix': [`${workflowPrefix}/*`] } },
+          })
+        );
+      }
+      fn.addToRolePolicy(
+        new PolicyStatement({
+          effect: Effect.ALLOW,
+          actions: ['s3:PutObject'],
+          resources: [`arn:aws:s3:::${outputBucket}/${toolOutputPrefix}/*`],
+        })
+      );
+      // `aws s3 sync` lists the destination before uploading
+      fn.addToRolePolicy(
+        new PolicyStatement({
+          effect: Effect.ALLOW,
+          actions: ['s3:ListBucket'],
+          resources: [`arn:aws:s3:::${outputBucket}`],
+          conditions: { StringLike: { 's3:prefix': [`${toolOutputPrefix}/*`] } },
+        })
+      );
+
+      Validations.of(role).acknowledge({
+        id: 'AwsSolutions-IAM4',
+        reason:
+          'The default Lambda execution role uses AWSLambdaBasicExecutionRole for CloudWatch logging',
+      });
+      Validations.of(role).acknowledge({
+        id: 'AwsSolutions-IAM5',
+        reason:
+          'Object access is scoped to the configured input folders per workflow and the output prefix. The trailing /* covers the per-run folders, whose names (portal run and output IDs) are not known at deploy time.',
+      });
+
+      // Only succeeded runs of this tool's workflows invoke the function
+      const rule = new Rule(this, `${tool.name}Rule`, {
+        eventBus: mainBus,
+        eventPattern: {
+          source: [INCOMING_EVENT_SOURCE],
+          detailType: [INCOMING_DETAIL_TYPE],
+          detail: {
+            status: [INCOMING_STATUS],
+            workflow: {
+              name: workflowNames,
+            },
           },
         },
-      },
-    });
-
-    rule.addTarget(new LambdaFunction(helloWorldFn));
+      });
+      // Send only the event detail so the Lambda has one input shape, the same as a manual invoke
+      rule.addTarget(new LambdaFunction(fn, { event: RuleTargetInput.fromEventPath('$.detail') }));
+    }
   }
 }
