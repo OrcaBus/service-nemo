@@ -34,7 +34,7 @@ Edit `infrastructure/stage/config.ts`:
   `<prefix>/<instrumentRunId>/<portalRunId>/`. This is the only place a workflow is assigned to a
   tool, and a workflow has one tool only. Add a workflow here with one new line.
 
-Outputs go to `s3://<output bucket>/<output prefix>/output_date=<YYYY-MM-DD>/output_id=<outputId>/` (Hive-style
+Outputs go to `s3://<output bucket>/<output prefix>/output_date=<YYYY-MM-DD>/portal_run_id=<portalRunId>/output_id=<outputId>/` (Hive-style
 partitions, date is the UTC start date of the run). `STAGE_CONFIG[stage].output` holds the bucket and
 the output prefix per tool: the tool name followed by the layout (schema) version, `tidydragen/v1` and
 `tidywigits/v1`. Each Lambda can write only under its own prefix, and the config tests fail on
@@ -100,7 +100,7 @@ both execute into separate folders.
 ## Run manually
 
 Invoke the Lambda of the workflow's tool directly (see the table above). The rule sends only the event `detail` to the Lambda, so there is one
-input shape for both paths. A manual payload needs only `portalRunId` and `workflow.name`. Use the
+input shape for both paths. A manual payload needs only `portalRunId` and `workflow.name`, plus `payload.data.inputs.instrumentRunId` for `bssh-to-aws-s3`. Use the
 function name from the deployed stack.
 
 ```sh

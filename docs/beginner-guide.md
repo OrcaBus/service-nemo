@@ -135,8 +135,8 @@ exception. It is read from `<workflow prefix>/<instrumentRunId>/<portalRunId>/`,
 Output, written to the output bucket. The prefix is the tool name plus the layout version:
 
 ```text
-<tool>/<version>/output_date=<YYYY-MM-DD>/output_id=<outputId>/
-e.g. tidydragen/v1/output_date=2026-02-09/output_id=01J9ZQ…/
+<tool>/<version>/output_date=<YYYY-MM-DD>/portal_run_id=<portalRunId>/output_id=<outputId>/
+e.g. tidydragen/v1/output_date=2026-02-09/portal_run_id=<portalRunId>/output_id=01J9ZQ…/
 ```
 
 The output uses Hive-style partitions, so tools such as Athena and DuckDB can filter by date and

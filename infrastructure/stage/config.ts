@@ -71,13 +71,13 @@ interface OutputLocation {
 interface StageConfig {
   /**
    * Image tag per tool name for this stage, overriding the tool's `version`. Omit to use
-   * the default. Set it to roll a new version out to one stage first, or to pin a stage.
+   * the tool's `version`. Set it to roll a new version out to one stage first, or to pin a stage.
    */
   toolVersions?: Record<string, string>;
   /** Bucket the run inputs are read from. The key prefix per workflow is set in `getWorkflowConfig`. */
   input: { bucket: string };
   /**
-   * Where results are written: `<prefix>/output_date=<YYYY-MM-DD>/output_id=<outputId>/`,
+   * Where results are written: `<prefix>/output_date=<YYYY-MM-DD>/portal_run_id=<portalRunId>/output_id=<outputId>/`,
    * with the prefix per tool.
    */
   output: OutputLocation;

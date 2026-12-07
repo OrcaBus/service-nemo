@@ -39,7 +39,7 @@ export interface ToolConfig {
   /**
    * Key prefix under the output bucket for this tool, such as `tidydragen/v1`: the tool name
    * followed by the output layout (schema) version. Each run writes to
-   * `<outputPrefix>/output_date=<YYYY-MM-DD>/output_id=<outputId>/`. Change the version only
+   * `<outputPrefix>/output_date=<YYYY-MM-DD>/portal_run_id=<portalRunId>/output_id=<outputId>/`. Change the version only
    * when the output layout changes, not on every image bump. Must not be empty, because it
    * bounds the function's write access, and must not overlap another tool's prefix.
    */

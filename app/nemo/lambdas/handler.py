@@ -57,6 +57,7 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
     # The EventBridge rule filters on status=SUCCEEDED. The handler does not re-check it,
     # so a manual invoke needs only portalRunId and workflow.name, same as the rule input.
+    # bssh-to-aws-s3 also needs payload.data.inputs.instrumentRunId, for its input folder.
 
     config = load_config()
     if wrsc.workflow.name not in config.workflows:

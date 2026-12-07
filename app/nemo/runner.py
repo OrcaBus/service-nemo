@@ -64,8 +64,8 @@ def build_uris(
 
     Input:  s3://<bucket>/<workflow prefix>/<portalRunId>/
             bssh-to-aws-s3 only: s3://<bucket>/<workflow prefix>/<instrumentRunId>/<portalRunId>/
-    Output: s3://<bucket>/<outputPrefix>/output_date=<YYYY-MM-DD>/output_id=<outputId>/
-    The output uses Hive-style partitions, so Athena and DuckDB can filter on both columns.
+    Output: s3://<bucket>/<outputPrefix>/output_date=<YYYY-MM-DD>/portal_run_id=<portalRunId>/output_id=<outputId>/
+    The output uses Hive-style partitions, so Athena and DuckDB can filter on all three columns.
     """
     if not portal_run_id or "/" in portal_run_id or ".." in portal_run_id:
         raise RunnerError("invalid portal run id")
@@ -84,7 +84,8 @@ def build_uris(
     input_uri = f"s3://{config.inputBucket}/{folder}/"
     output_uri = (
         f"s3://{config.outputBucket}/{config.outputPrefix}"
-        f"/output_date={output_date.isoformat()}/output_id={output_id}/"
+        f"/output_date={output_date.isoformat()}"
+        f"/portal_run_id={portal_run_id}/output_id={output_id}/"
     )
     return input_uri, output_uri
 

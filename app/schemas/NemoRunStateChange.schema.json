@@ -45,7 +45,7 @@
     "outputUri": {
       "type": "string",
       "pattern": "^s3://",
-      "description": "Per-run output folder, `<tool>/<layout version>/output_date=<date>/output_id=<outputId>/`. Present only when status is SUCCEEDED."
+      "description": "Per-run output folder, `<tool>/<layout version>/output_date=<date>/portal_run_id=<portalRunId>/output_id=<outputId>/`. Present only when status is SUCCEEDED."
     },
     "error": {
       "type": "string",

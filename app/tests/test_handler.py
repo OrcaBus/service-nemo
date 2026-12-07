@@ -14,7 +14,7 @@ from tests.conftest import PORTAL_RUN_ID, WORKFLOW_NAME
 
 
 def _output_uri(output_id):
-    return f"s3://test-output-bucket/v0.0.1-test/output_date=2026-02-09/output_id={output_id}/"
+    return f"s3://test-output-bucket/v0.0.1-test/output_date=2026-02-09/portal_run_id={PORTAL_RUN_ID}/output_id={output_id}/"
 
 
 def _result(output_id):
@@ -74,6 +74,22 @@ def test_minimal_manual_payload_is_processed(run_env, emitted):
     assert result["status"] == "SUCCEEDED"
     assert run.call_args.kwargs["portal_run_id"] == PORTAL_RUN_ID
     emitted.assert_called_once()
+
+
+def test_instrument_run_id_from_payload_reaches_the_runner(
+    run_env, sample_wrsc_event, emitted
+):
+    """bssh-to-aws-s3 reads its input folder by instrument run ID, taken from payload.data.inputs."""
+    sample_wrsc_event["payload"] = {"data": {"inputs": {"instrumentRunId": "instr-1"}}}
+    with patch("nemo.lambdas.handler.runner.run_nemo", side_effect=_fake_run) as run:
+        lambda_handler(sample_wrsc_event, None)
+    assert run.call_args.kwargs["instrument_run_id"] == "instr-1"
+
+
+def test_instrument_run_id_is_none_without_payload(run_env, sample_wrsc_event, emitted):
+    with patch("nemo.lambdas.handler.runner.run_nemo", side_effect=_fake_run) as run:
+        lambda_handler(sample_wrsc_event, None)
+    assert run.call_args.kwargs["instrument_run_id"] is None
 
 
 def test_unmapped_workflow_is_skipped_and_logged(
