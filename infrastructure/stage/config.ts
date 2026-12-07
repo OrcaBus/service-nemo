@@ -95,7 +95,7 @@ const STAGE_CONFIG: Record<StageName, StageConfig> = {
       bucket: PIPELINE_CACHE_BUCKET.BETA,
     },
     output: {
-      bucket: 'derived-secondary-data-dev-503977275616-ap-southeast-2',
+      bucket: 'derived-secondary-data-dev-503977275616-ap-southeast-2-an',
       prefixes: TOOL_OUTPUT_PREFIXES,
     },
   },
@@ -104,7 +104,7 @@ const STAGE_CONFIG: Record<StageName, StageConfig> = {
       bucket: PIPELINE_CACHE_BUCKET.GAMMA,
     },
     output: {
-      bucket: 'derived-secondary-data-dev-503977275616-ap-southeast-2',
+      bucket: 'derived-secondary-data-dev-503977275616-ap-southeast-2-an',
       prefixes: TOOL_OUTPUT_PREFIXES,
     },
   },
@@ -113,7 +113,7 @@ const STAGE_CONFIG: Record<StageName, StageConfig> = {
       bucket: PIPELINE_CACHE_BUCKET.PROD,
     },
     output: {
-      bucket: 'derived-secondary-data-prod-503977275616-ap-southeast-2',
+      bucket: 'derived-secondary-data-prod-503977275616-ap-southeast-2-an',
       prefixes: TOOL_OUTPUT_PREFIXES,
     },
   },
