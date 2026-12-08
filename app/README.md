@@ -43,7 +43,7 @@ Set by the CDK stack on each Lambda. All are required.
 | `NEMO_VERSION`     | Tool image version. Recorded in logs and events                              |
 | `NEMO_WORKFLOWS` | JSON map of each OrcaBus workflow name this tool handles to its input key prefix. Inputs are read from `<prefix>/<portalRunId>/`, and `bssh-to-aws-s3` from `<prefix>/<instrumentRunId>/<portalRunId>/` |
 | `S3_INPUT_BUCKET` | Bucket inputs are read from |
-| `S3_OUTPUT_BUCKET`, `S3_OUTPUT_PREFIX` | Where outputs go: `<prefix>/output_date=<date>/output_id=<outputId>/`. The prefix is the tool name plus the layout version, for example `tidydragen/v1` |
+| `S3_OUTPUT_BUCKET`, `S3_OUTPUT_PREFIX` | Where outputs go: `<prefix>/output_date=<date>/portal_run_id=<portalRunId>/output_id=<outputId>/`. The prefix is the tool name plus the layout version, for example `tidydragen/v1` |
 | `EVENT_BUS_NAME`   | Event bus for `NemoRunStateChange`. Defaults to `OrcaBusMain`                |
 
 The real values come from [`infrastructure/stage/config.ts`](../infrastructure/stage/config.ts).

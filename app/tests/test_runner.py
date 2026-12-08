@@ -80,7 +80,7 @@ def test_commands_and_arguments(monkeypatch, tmp_path):
 
     assert upload[:3] == ["aws", "s3", "sync"]
     day = result.started_at.date().isoformat()
-    expected = f"s3://out-bucket/v0.0.1-test/output_date={day}/output_id={RUN_ID}/"
+    expected = f"s3://out-bucket/v0.0.1-test/output_date={day}/portal_run_id=20260312abcd1234/output_id={RUN_ID}/"
     assert upload[4] == expected
     assert "--delete" not in upload
     assert result.output_uri == expected
@@ -162,13 +162,13 @@ def test_each_run_gets_its_own_output_folder():
     assert out_a != out_b
 
 
-def test_output_uses_hive_style_date_and_id_partitions():
+def test_output_uses_hive_style_date_run_and_id_partitions():
     _, out = build_uris(
         "run-a", "wf-a", "01AAAAAAAAAAAAAAAAAAAAAAAA", CONFIG, date(2026, 2, 9)
     )
     assert out == (
         "s3://out-bucket/v0.0.1-test/output_date=2026-02-09/"
-        "output_id=01AAAAAAAAAAAAAAAAAAAAAAAA/"
+        "portal_run_id=run-a/output_id=01AAAAAAAAAAAAAAAAAAAAAAAA/"
     )
 
 
