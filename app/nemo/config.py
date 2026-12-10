@@ -17,7 +17,7 @@ class ConfigError(RuntimeError):
 class RunConfig(BaseModel):
     """
     Input folder:  s3://<inputBucket>/<workflow prefix>/<portalRunId>/
-                   bssh-to-aws-s3 instead: <workflow prefix>/<instrumentRunId>/<portalRunId>/
+                   bssh-to-aws-s3 instead: <workflow prefix>/<instrumentRunId>/<portalRunId>/Reports/
     Output folder: s3://<outputBucket>/<outputPrefix>/output_date=<YYYY-MM-DD>/portal_run_id=<portalRunId>/output_id=<outputId>/
     One Lambda runs one tool image. `workflows` maps each OrcaBus workflow name it handles
     to the key prefix its run inputs are read from.

@@ -21,8 +21,9 @@ logger = logging.getLogger(__name__)
 # The Lambda root logger defaults to WARNING, which would hide the INFO logs below
 logger.setLevel(logging.INFO)
 
-# bssh-to-aws-s3 inputs sit one level deeper: <workflow prefix>/<instrumentRunId>/<portalRunId>/
+# bssh-to-aws-s3 inputs sit deeper: <workflow prefix>/<instrumentRunId>/<portalRunId>/Reports/
 BSSH_WORKFLOW_NAME = "bssh-to-aws-s3"
+BSSH_INPUT_SUBFOLDER = "Reports"
 
 # Time kept free before the Lambda limit so the handler can still emit its failure event.
 SAFETY_MARGIN_SECONDS = 60
@@ -63,7 +64,7 @@ def build_uris(
     Input and output folders for one run, built only from config, the run IDs and the run date.
 
     Input:  s3://<bucket>/<workflow prefix>/<portalRunId>/
-            bssh-to-aws-s3 only: s3://<bucket>/<workflow prefix>/<instrumentRunId>/<portalRunId>/
+            bssh-to-aws-s3 only: s3://<bucket>/<workflow prefix>/<instrumentRunId>/<portalRunId>/Reports/
     Output: s3://<bucket>/<outputPrefix>/output_date=<YYYY-MM-DD>/portal_run_id=<portalRunId>/output_id=<outputId>/
     The output uses Hive-style partitions, so Athena and DuckDB can filter on all three columns.
     """
@@ -80,7 +81,7 @@ def build_uris(
             or ".." in instrument_run_id
         ):
             raise RunnerError("missing or invalid instrument run id")
-        folder = f"{prefix}/{instrument_run_id}/{portal_run_id}"
+        folder = f"{prefix}/{instrument_run_id}/{portal_run_id}/{BSSH_INPUT_SUBFOLDER}"
     input_uri = f"s3://{config.inputBucket}/{folder}/"
     output_uri = (
         f"s3://{config.outputBucket}/{config.outputPrefix}"

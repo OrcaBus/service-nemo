@@ -31,7 +31,7 @@ const TOOLS: ToolDefinition[] = [
  * Which tool handles each OrcaBus workflow, and the key prefix its run inputs are read from.
  * This is the only place a workflow is assigned to a tool. A workflow belongs to one tool only.
  * The names drive the EventBridge rule of the tool. The function adds the run folder to the
- * prefix: `<portalRunId>/`, or `<instrumentRunId>/<portalRunId>/` for `bssh-to-aws-s3`.
+ * prefix: `<portalRunId>/`, or `<instrumentRunId>/<portalRunId>/Reports/` for `bssh-to-aws-s3`.
  */
 export const getWorkflowConfig = (
   stage: StageName
@@ -41,6 +41,10 @@ export const getWorkflowConfig = (
   const analysis = `${root}analysis`;
 
   return {
+    // Special case: not under `analysis`. The prefix is the `primary` folder of the stage root,
+    // and the Lambda reads `<prefix>/<instrumentRunId>/<portalRunId>/Reports/`. `instrumentRunId`
+    // comes from `payload.data.inputs.instrumentRunId` of the event. The `instrumentRunId` and
+    // `Reports` parts are built in `build_uris` in `app/nemo/runner.py`, not set here.
     'bssh-to-aws-s3': { tool: 'tidydragen', prefix: `${root}primary` },
     'bclconvert-interop-qc': { tool: 'tidydragen', prefix: `${analysis}/bclconvert-interop-qc` },
     'dragen-tso500-ctdna': { tool: 'tidydragen', prefix: `${analysis}/dragen-tso500-ctdna` },

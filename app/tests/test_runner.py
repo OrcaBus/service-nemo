@@ -178,11 +178,11 @@ def test_unsafe_portal_run_id_rejected(bad):
         build_uris(bad, "wf-a", RUN_ID, CONFIG, date(2026, 2, 9))
 
 
-def test_bssh_input_uses_instrument_run_id_and_portal_run_id():
+def test_bssh_input_uses_instrument_run_id_portal_run_id_and_reports_folder():
     input_uri, _ = build_uris(
         "run-a", "bssh-to-aws-s3", RUN_ID, CONFIG, date(2026, 2, 9), "231116_A01052"
     )
-    assert input_uri == "s3://in-bucket/root/primary/231116_A01052/run-a/"
+    assert input_uri == "s3://in-bucket/root/primary/231116_A01052/run-a/Reports/"
 
 
 @pytest.mark.parametrize("bad", [None, "", "a/b", ".."])
