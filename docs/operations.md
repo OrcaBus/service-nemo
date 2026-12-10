@@ -31,7 +31,7 @@ Edit `infrastructure/stage/config.ts`:
 - `STAGE_CONFIG[stage].input`: the bucket inputs are read from. Both tools share it.
 - `getWorkflowConfig(stage)`: for every OrcaBus workflow, the tool that handles it and the key prefix
   its inputs are read from, `<prefix>/<portalRunId>/`. `bssh-to-aws-s3` is read from
-  `<prefix>/<instrumentRunId>/<portalRunId>/`. This is the only place a workflow is assigned to a
+  `<prefix>/<instrumentRunId>/<portalRunId>/Reports/`. This is the only place a workflow is assigned to a
   tool, and a workflow has one tool only. Add a workflow here with one new line.
 
 Outputs go to `s3://<output bucket>/<output prefix>/output_date=<YYYY-MM-DD>/portal_run_id=<portalRunId>/output_id=<outputId>/` (Hive-style

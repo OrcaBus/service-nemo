@@ -129,7 +129,7 @@ Input, read from the input bucket:
 ```
 
 The workflow prefix is set per workflow in `getWorkflowConfig` in `config.ts`. `bssh-to-aws-s3` is the
-exception. It is read from `<workflow prefix>/<instrumentRunId>/<portalRunId>/`, where `instrumentRunId` comes from
+exception. It is read from `<workflow prefix>/<instrumentRunId>/<portalRunId>/Reports/`, where `instrumentRunId` comes from
 `payload.data.inputs.instrumentRunId` of the event.
 
 Output, written to the output bucket. The prefix is the tool name plus the layout version:
