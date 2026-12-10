@@ -18,12 +18,12 @@ const TOOLS: ToolDefinition[] = [
   {
     name: 'tidydragen',
     image: 'ghcr.io/tidywf/tidydragen',
-    version: '0.1.2',
+    version: '0.1.3',
   },
   {
     name: 'tidywigits',
     image: 'ghcr.io/tidywf/tidywigits',
-    version: '0.2.3',
+    version: '0.2.4',
   },
 ];
 
